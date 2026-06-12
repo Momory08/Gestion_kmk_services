@@ -1,0 +1,292 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>KMK Prestation Services</title>
+  <meta name="description" content="Gestion complète d'une entreprise de prestations informatiques">
+  <link rel="icon" type="image/jpeg" href="images/logo.jpeg">
+  <!-- Bootstrap 5 -->
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet">
+  <!-- Font Awesome 6 -->
+  <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css" rel="stylesheet">
+  <!-- Custom CSS -->
+  <link href="css/style.css" rel="stylesheet">
+</head>
+<body>
+
+<!-- ===================== AUTH SCREEN ===================== -->
+<div id="auth-screen" class="auth-wrapper" style="display:none">
+  <div class="auth-card">
+    <div class="auth-logo">
+      <img src="images/logo.jpeg" alt="Logo KMK" onerror="this.style.display='none'">
+      <h2>KMK Prestation Services</h2>
+      <p style="color:var(--text-muted);font-size:.85rem">Gestion d'entreprise informatique</p>
+    </div>
+
+    <!-- Login Form -->
+    <form id="login-form" onsubmit="handleLogin(event)">
+      <div id="login-error" class="alert alert-danger" style="display:none"></div>
+      <div class="form-group">
+        <label class="form-label"><i class="fas fa-envelope"></i> Email</label>
+        <input class="form-control" id="login-email" type="email" placeholder="votre@email.com" required>
+      </div>
+      <div class="form-group">
+        <label class="form-label"><i class="fas fa-lock"></i> Mot de passe</label>
+        <div style="position:relative">
+          <input class="form-control" id="login-password" type="password" placeholder="••••••••" required>
+          <button type="button" onclick="togglePwdVisibility()" style="position:absolute;right:10px;top:50%;transform:translateY(-50%);background:none;border:none;color:var(--text-muted);cursor:pointer"><i class="fas fa-eye" id="pwd-eye"></i></button>
+        </div>
+      </div>
+      <button type="submit" class="btn btn-primary btn-lg w-100" style="margin-top:1rem">
+        <i class="fas fa-sign-in-alt"></i> Se connecter
+      </button>
+      <div style="text-align:center;margin-top:1rem">
+        <button type="button" class="btn btn-sm" style="background:none;border:none;color:var(--primary)" onclick="showForgotForm()">Mot de passe oublié ?</button>
+      </div>
+    </form>
+
+    <!-- Forgot Password Form -->
+    <form id="forgot-form" onsubmit="handleForgot(event)" style="display:none">
+      <h5 style="margin-bottom:1rem"><i class="fas fa-key"></i> Réinitialiser le mot de passe</h5>
+      <div class="form-group">
+        <label class="form-label">Email</label>
+        <input class="form-control" id="forgot-email" type="email" required>
+      </div>
+      <button type="submit" class="btn btn-primary w-100">Envoyer le lien</button>
+      <div style="text-align:center;margin-top:1rem">
+        <button type="button" class="btn btn-sm" style="background:none;border:none;color:var(--primary)" onclick="showLoginForm()">← Retour à la connexion</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- ===================== MAIN APP ===================== -->
+<div id="app">
+
+  <!-- Sidebar Overlay (mobile) -->
+  <div class="sidebar-overlay" onclick="toggleSidebar()"></div>
+
+  <!-- ===== SIDEBAR ===== -->
+  <aside class="sidebar">
+    <div class="sidebar-logo">
+      <img src="images/logo.jpeg" alt="Logo" onerror="this.style.background='var(--primary)';this.alt='K'">
+      <span id="sidebar-company-name">KMK Prestation Services</span>
+    </div>
+
+    <nav class="sidebar-nav">
+      <div class="nav-section-title">Principal</div>
+      <a class="nav-item" data-page="dashboard" onclick="navigateTo('dashboard')">
+        <i class="fas fa-tachometer-alt"></i> Tableau de bord
+      </a>
+
+      <div class="nav-section-title">Gestion</div>
+      <a class="nav-item" data-page="clients" onclick="navigateTo('clients')">
+        <i class="fas fa-users"></i> Clients
+      </a>
+      <a class="nav-item" data-page="prestations" onclick="navigateTo('prestations')">
+        <i class="fas fa-concierge-bell"></i> Prestations
+      </a>
+      <a class="nav-item" data-page="factures" onclick="navigateTo('factures')">
+        <i class="fas fa-file-invoice"></i> Factures
+        <span class="badge-nav" id="notif-badge-factures" style="display:none"></span>
+      </a>
+
+      <div class="nav-section-title">Finances</div>
+      <a class="nav-item" data-page="recettes" onclick="navigateTo('recettes')">
+        <i class="fas fa-arrow-up"></i> Recettes
+      </a>
+      <a class="nav-item" data-page="depenses" onclick="navigateTo('depenses')">
+        <i class="fas fa-arrow-down"></i> Dépenses
+      </a>
+      <a class="nav-item" data-page="rapports" onclick="navigateTo('rapports')">
+        <i class="fas fa-chart-bar"></i> Rapports
+      </a>
+
+      <div class="nav-section-title">Ressources</div>
+      <a class="nav-item" data-page="employes" onclick="navigateTo('employes')">
+        <i class="fas fa-user-tie"></i> Employés
+      </a>
+      <a class="nav-item" data-page="stocks" onclick="navigateTo('stocks')">
+        <i class="fas fa-boxes"></i> Stocks
+        <span class="badge-nav" id="notif-badge-stock" style="display:none"></span>
+      </a>
+
+      <div class="nav-section-title" data-admin>Administration</div>
+      <a class="nav-item" data-page="users" data-admin onclick="navigateTo('users')">
+        <i class="fas fa-users-cog"></i> Utilisateurs
+      </a>
+      <a class="nav-item" data-page="journal" data-admin onclick="navigateTo('journal')">
+        <i class="fas fa-clipboard-list"></i> Journal
+      </a>
+      <a class="nav-item" data-page="parametres" onclick="navigateTo('parametres')">
+        <i class="fas fa-cog"></i> Paramètres
+      </a>
+    </nav>
+
+    <!-- User info bottom -->
+    <div style="padding:1rem 1.25rem;border-top:1px solid rgba(255,255,255,.08)">
+      <div class="d-flex align-items-center gap-2">
+        <div class="avatar" id="user-avatar">U</div>
+        <div style="flex:1;min-width:0">
+          <div style="color:#fff;font-size:.85rem;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" id="user-name">Utilisateur</div>
+          <div style="color:rgba(200,207,223,.6);font-size:.75rem" id="user-role">Rôle</div>
+        </div>
+        <button class="btn-icon" style="color:rgba(200,207,223,.7)" onclick="logout()" title="Déconnexion"><i class="fas fa-sign-out-alt"></i></button>
+      </div>
+    </div>
+  </aside>
+
+  <!-- ===== MAIN CONTENT ===== -->
+  <div class="main-content">
+
+    <!-- Topbar -->
+    <header class="topbar">
+      <button class="btn-icon" id="sidebar-toggle" onclick="toggleSidebar()">
+        <i class="fas fa-bars"></i>
+      </button>
+      <span class="topbar-title" id="topbar-title">Tableau de bord</span>
+      <div class="topbar-actions">
+        <button class="btn-icon" id="theme-toggle" onclick="toggleTheme()" title="Changer thème">
+          <i class="fas fa-moon"></i>
+        </button>
+        <div style="position:relative">
+          <button class="btn-icon" onclick="loadNotifications()" title="Notifications">
+            <i class="fas fa-bell"></i>
+            <span class="notification-dot" id="notif-dot" style="display:none"></span>
+          </button>
+        </div>
+        <div style="display:flex;align-items:center;gap:.5rem;cursor:pointer" onclick="navigateTo('parametres')">
+          <div class="avatar" id="topbar-avatar" style="width:32px;height:32px;font-size:.8rem">U</div>
+        </div>
+      </div>
+    </header>
+
+    <!-- Page Content -->
+    <main class="page-content" id="page-content">
+      <div class="spinner"></div>
+    </main>
+
+  </div>
+</div>
+
+<!-- ===================== MODAL ===================== -->
+<div class="modal-overlay" id="modal-overlay" onclick="if(event.target===this)closeModal()">
+  <div class="modal-box">
+    <div class="modal-header">
+      <span class="modal-title">Modal</span>
+      <button class="btn-icon" onclick="closeModal()"><i class="fas fa-times"></i></button>
+    </div>
+    <div class="modal-body"></div>
+    <div class="modal-footer">
+      <button class="btn btn-secondary" onclick="closeModal()"><i class="fas fa-times"></i> Annuler</button>
+      <button class="btn btn-primary" id="modal-save-btn"><i class="fas fa-save"></i> Enregistrer</button>
+    </div>
+  </div>
+</div>
+
+<!-- Toast Container -->
+<div id="toast-container"></div>
+
+<!-- Loading Overlay -->
+<div class="loading-overlay" id="loading-overlay">
+  <div style="text-align:center">
+    <div class="spinner" style="border-color:rgba(255,255,255,.3);border-top-color:#fff"></div>
+    <p style="color:#fff;margin-top:1rem">Chargement...</p>
+  </div>
+</div>
+
+<!-- Scripts -->
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+<script src="js/api.js"></script>
+<script src="js/utils.js"></script>
+<script src="js/app.js"></script>
+<script>
+  // Fix login error display
+  const loginErr = document.getElementById('login-error');
+  const origHandleLogin = handleLogin;
+  window.handleLogin = async function(e) {
+    loginErr.style.display = 'none';
+    loginErr.textContent = '';
+    const origPost = api.post.bind(api);
+    try {
+      await origHandleLogin(e);
+    } catch {}
+  };
+
+  // Fix auth error display
+  document.addEventListener('DOMContentLoaded', () => {
+    const form = document.getElementById('login-form');
+    if (form) {
+      form.addEventListener('submit', async function(e) {
+        const errEl = document.getElementById('login-error');
+        // Show error properly
+        if (errEl && errEl.textContent) {
+          errEl.style.display = 'flex';
+        }
+      }, true);
+    }
+  });
+
+  function togglePwdVisibility() {
+    const input = document.getElementById('login-password');
+    const icon = document.getElementById('pwd-eye');
+    if (input.type === 'password') {
+      input.type = 'text';
+      icon.className = 'fas fa-eye-slash';
+    } else {
+      input.type = 'password';
+      icon.className = 'fas fa-eye';
+    }
+  }
+
+  // Fix login error visibility
+  const _origHandleLogin2 = window.handleLogin;
+  window.handleLogin = async function(e) {
+    e.preventDefault();
+    const errEl = document.getElementById('login-error');
+    const btn = e.target.querySelector('button[type=submit]');
+    btn.disabled = true;
+    btn.innerHTML = '<span class="spinner-border spinner-border-sm me-2"></span>Connexion...';
+    errEl.style.display = 'none';
+    try {
+      const { token, user } = await api.post('/auth/login', {
+        email: document.getElementById('login-email').value,
+        password: document.getElementById('login-password').value,
+      });
+      localStorage.setItem('kmk_token', token);
+      App.user = user;
+      await loadParams();
+      showApp();
+    } catch (err) {
+      errEl.textContent = err.message;
+      errEl.style.display = 'flex';
+      btn.disabled = false;
+      btn.innerHTML = '<i class="fas fa-sign-in-alt"></i> Se connecter';
+    }
+  };
+
+  // Update notification dot when alerts exist
+  async function checkNotifications() {
+    try {
+      const stocks = await api.get('/stocks?alerteOnly=true');
+      const dot = document.getElementById('notif-dot');
+      const badgeStock = document.getElementById('notif-badge-stock');
+      if (stocks.alertes > 0) {
+        if (dot) dot.style.display = 'block';
+        if (badgeStock) { badgeStock.style.display = 'inline'; badgeStock.textContent = stocks.alertes; }
+      }
+    } catch {}
+  }
+
+  // Poll notifications every 60 seconds
+  let notifInterval;
+  document.addEventListener('DOMContentLoaded', () => {
+    const token = localStorage.getItem('kmk_token');
+    if (token) {
+      notifInterval = setInterval(checkNotifications, 60000);
+    }
+  });
+</script>
+</body>
+</html>

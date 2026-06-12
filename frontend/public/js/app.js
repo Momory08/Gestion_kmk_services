@@ -1,0 +1,1149 @@
+// ============================================================
+// APP STATE
+// ============================================================
+const App = {
+  user: null,
+  params: { devise: 'FCFA', nomEntreprise: 'KMK Prestation Services' },
+  currentPage: null,
+  stockAlertes: 0,
+  facturesImpayees: 0,
+};
+
+// ============================================================
+// INIT
+// ============================================================
+document.addEventListener('DOMContentLoaded', async () => {
+  applyTheme(localStorage.getItem('kmk_theme') || 'light');
+
+  const token = localStorage.getItem('kmk_token');
+  if (token) {
+    try {
+      const { user } = await api.get('/auth/me');
+      App.user = user;
+      await loadParams();
+      showApp();
+    } catch {
+      logout();
+    }
+  } else {
+    showAuth();
+  }
+});
+
+// ============================================================
+// THEME
+// ============================================================
+function applyTheme(theme) {
+  document.documentElement.setAttribute('data-theme', theme);
+  localStorage.setItem('kmk_theme', theme);
+  const btn = document.getElementById('theme-toggle');
+  if (btn) btn.innerHTML = theme === 'dark'
+    ? '<i class="fas fa-sun"></i>'
+    : '<i class="fas fa-moon"></i>';
+}
+
+function toggleTheme() {
+  const current = localStorage.getItem('kmk_theme') || 'light';
+  applyTheme(current === 'dark' ? 'light' : 'dark');
+}
+
+// ============================================================
+// AUTH
+// ============================================================
+async function handleLogin(e) {
+  e.preventDefault();
+  const btn = e.target.querySelector('button[type=submit]');
+  const errEl = document.getElementById('login-error');
+  btn.disabled = true;
+  btn.innerHTML = '<span class="spinner-border spinner-border-sm"></span> Connexion...';
+  try {
+    const { token, user } = await api.post('/auth/login', {
+      email: document.getElementById('login-email').value,
+      password: document.getElementById('login-password').value,
+    });
+    localStorage.setItem('kmk_token', token);
+    App.user = user;
+    await loadParams();
+    showApp();
+    errEl.textContent = '';
+  } catch (err) {
+    errEl.textContent = err.message;
+    btn.disabled = false;
+    btn.textContent = 'Se connecter';
+  }
+}
+
+async function handleForgot(e) {
+  e.preventDefault();
+  try {
+    const { message } = await api.post('/auth/forgotpassword', { email: document.getElementById('forgot-email').value });
+    toast(message, 'success');
+    showLoginForm();
+  } catch (err) { toast(err.message, 'error'); }
+}
+
+function showForgotForm() {
+  document.getElementById('login-form').style.display = 'none';
+  document.getElementById('forgot-form').style.display = 'block';
+}
+function showLoginForm() {
+  document.getElementById('forgot-form').style.display = 'none';
+  document.getElementById('login-form').style.display = 'block';
+}
+
+function logout() {
+  localStorage.removeItem('kmk_token');
+  App.user = null;
+  document.getElementById('app').classList.remove('active');
+  document.getElementById('auth-screen').style.display = 'flex';
+}
+
+// ============================================================
+// APP LAYOUT
+// ============================================================
+function showAuth() {
+  document.getElementById('auth-screen').style.display = 'flex';
+  document.getElementById('app').classList.remove('active');
+}
+
+async function showApp() {
+  document.getElementById('auth-screen').style.display = 'none';
+  document.getElementById('app').classList.add('active');
+  renderSidebar();
+  await loadNotifications();
+  navigateTo('dashboard');
+}
+
+async function loadParams() {
+  try {
+    const { data } = await api.get('/parametres');
+    App.params = data;
+    document.getElementById('sidebar-company-name').textContent = data.nomEntreprise;
+    document.title = data.nomEntreprise;
+    if (data.couleurPrimaire) {
+      document.documentElement.style.setProperty('--primary', data.couleurPrimaire);
+      document.documentElement.style.setProperty('--sidebar-active', data.couleurPrimaire);
+    }
+  } catch {}
+}
+
+async function loadNotifications() {
+  try {
+    const [stocks, dash] = await Promise.all([
+      api.get('/stocks?alerteOnly=true'),
+      api.get('/dashboard'),
+    ]);
+    App.stockAlertes = stocks.alertes || 0;
+    App.facturesImpayees = dash.data.facturesImpayees || 0;
+
+    const nb = document.getElementById('notif-badge-stock');
+    if (nb) nb.textContent = App.stockAlertes > 0 ? App.stockAlertes : '';
+    const nf = document.getElementById('notif-badge-factures');
+    if (nf) nf.textContent = App.facturesImpayees > 0 ? App.facturesImpayees : '';
+  } catch {}
+}
+
+// ============================================================
+// SIDEBAR
+// ============================================================
+function renderSidebar() {
+  const userInitials = App.user.nom.split(' ').map(n => n[0]).join('').toUpperCase().slice(0, 2);
+  document.getElementById('user-avatar').textContent = userInitials;
+  document.getElementById('user-name').textContent = App.user.nom;
+  document.getElementById('user-role').textContent = App.user.role === 'admin' ? 'Administrateur' : 'Employé';
+
+  // Masquer les liens admin si non-admin
+  if (App.user.role !== 'admin') {
+    document.querySelectorAll('[data-admin]').forEach(el => el.style.display = 'none');
+  }
+}
+
+function navigateTo(page) {
+  App.currentPage = page;
+  document.querySelectorAll('.nav-item').forEach(el => el.classList.toggle('active', el.dataset.page === page));
+  document.getElementById('topbar-title').textContent = getPageTitle(page);
+
+  // Close sidebar on mobile
+  document.querySelector('.sidebar').classList.remove('open');
+  document.querySelector('.sidebar-overlay').classList.remove('active');
+
+  const content = document.getElementById('page-content');
+  content.innerHTML = '<div class="spinner"></div>';
+
+  const pages = {
+    dashboard:   renderDashboard,
+    clients:     renderClients,
+    prestations: renderPrestations,
+    factures:    renderFactures,
+    depenses:    renderDepenses,
+    recettes:    renderRecettes,
+    employes:    renderEmployes,
+    stocks:      renderStocks,
+    rapports:    renderRapports,
+    journal:     renderJournal,
+    parametres:  renderParametres,
+    users:       renderUsers,
+  };
+
+  const fn = pages[page];
+  if (fn) fn(content);
+  else content.innerHTML = '<div class="empty-state"><i class="fas fa-tools"></i><p>Page en construction</p></div>';
+}
+
+function getPageTitle(page) {
+  const t = {
+    dashboard:   'Tableau de bord',
+    clients:     'Gestion des Clients',
+    prestations: 'Catalogue des Prestations',
+    factures:    'Gestion des Factures',
+    depenses:    'Gestion des Dépenses',
+    recettes:    'Gestion des Recettes',
+    employes:    'Gestion des Employés',
+    stocks:      'Gestion des Stocks',
+    rapports:    'Rapports & Statistiques',
+    journal:     "Journal d'Activité",
+    parametres:  'Paramètres',
+    users:       'Gestion des Utilisateurs',
+  };
+  return t[page] || page;
+}
+
+// Sidebar toggle
+function toggleSidebar() {
+  document.querySelector('.sidebar').classList.toggle('open');
+  document.querySelector('.sidebar-overlay').classList.toggle('active');
+}
+
+// ============================================================
+// DASHBOARD
+// ============================================================
+async function renderDashboard(container) {
+  try {
+    const { data } = await api.get('/dashboard');
+    const d = App.params.devise || 'FCFA';
+
+    container.innerHTML = `
+      <div class="page-header">
+        <h1>Tableau de bord</h1>
+        <span style="color:var(--text-muted);font-size:.875rem"><i class="fas fa-calendar-alt"></i> ${formatDate(new Date(), { weekday:'long', year:'numeric', month:'long', day:'numeric' })}</span>
+      </div>
+
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:1rem;margin-bottom:1.5rem">
+        ${statCard('fa-users','Clients',data.totalClients,'','#4f46e5','rgba(79,70,229,.12)')}
+        ${statCard('fa-file-invoice','Factures payées',data.totalFactures,'','#0d6efd','rgba(13,110,253,.12)')}
+        ${statCard('fa-exclamation-circle','Impayées',data.facturesImpayees,'','#dc3545','rgba(220,53,69,.12)')}
+        ${statCard('fa-arrow-up','Recettes du jour',formatMoney(data.recettesJour,d),'','#28a745','rgba(40,167,69,.12)')}
+        ${statCard('fa-arrow-down','Dépenses du jour',formatMoney(data.depensesJour,d),'','#dc3545','rgba(220,53,69,.12)')}
+        ${statCard('fa-chart-line','Bénéfice du jour',formatMoney(data.beneficeJour,d),data.beneficeJour >= 0 ? '↑' : '↓', data.beneficeJour >= 0 ? '#28a745' : '#dc3545', data.beneficeJour >= 0 ? 'rgba(40,167,69,.12)' : 'rgba(220,53,69,.12)')}
+        ${statCard('fa-coins','Recettes du mois',formatMoney(data.recettesMois,d),'','#17a2b8','rgba(23,162,184,.12)')}
+        ${statCard('fa-wallet','Bénéfice du mois',formatMoney(data.beneficeMois,d),'', data.beneficeMois >= 0 ? '#28a745' : '#dc3545', data.beneficeMois >= 0 ? 'rgba(40,167,69,.12)' : 'rgba(220,53,69,.12)')}
+      </div>
+
+      <div style="display:grid;grid-template-columns:2fr 1fr;gap:1rem;flex-wrap:wrap">
+        <div class="card">
+          <div class="card-header">Évolution mensuelle</div>
+          <div class="card-body">
+            <div class="chart-container"><canvas id="chart-mensuel"></canvas></div>
+          </div>
+        </div>
+        <div class="card">
+          <div class="card-header">Résumé du mois</div>
+          <div class="card-body">
+            <div style="display:flex;flex-direction:column;gap:1rem">
+              <div class="stat-card" style="border-left:4px solid #28a745">
+                <div class="stat-icon" style="background:rgba(40,167,69,.12);color:#28a745"><i class="fas fa-arrow-up"></i></div>
+                <div class="stat-info"><div class="stat-value" style="font-size:1.1rem">${formatMoney(data.recettesMois,d)}</div><div class="stat-label">Total Recettes</div></div>
+              </div>
+              <div class="stat-card" style="border-left:4px solid #dc3545">
+                <div class="stat-icon" style="background:rgba(220,53,69,.12);color:#dc3545"><i class="fas fa-arrow-down"></i></div>
+                <div class="stat-info"><div class="stat-value" style="font-size:1.1rem">${formatMoney(data.depensesMois,d)}</div><div class="stat-label">Total Dépenses</div></div>
+              </div>
+              <div class="stat-card" style="border-left:4px solid ${data.beneficeMois >= 0 ? '#28a745' : '#dc3545'}">
+                <div class="stat-icon" style="background:rgba(13,110,253,.12);color:var(--primary)"><i class="fas fa-chart-pie"></i></div>
+                <div class="stat-info"><div class="stat-value" style="font-size:1.1rem;color:${data.beneficeMois >= 0 ? '#28a745' : '#dc3545'}">${formatMoney(data.beneficeMois,d)}</div><div class="stat-label">Bénéfice Net</div></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+
+    // Render chart
+    if (data.statsParMois && data.statsParMois.length) {
+      const mois = ['Jan','Fév','Mar','Avr','Mai','Jun','Jul','Aoû','Sep','Oct','Nov','Déc'];
+      const labels = data.statsParMois.map(s => `${mois[s._id.mois - 1]} ${s._id.annee}`);
+      const recettes = data.statsParMois.map(s => s.recettes || 0);
+
+      new Chart(document.getElementById('chart-mensuel'), {
+        type: 'bar',
+        data: {
+          labels,
+          datasets: [{ label: 'Recettes', data: recettes, backgroundColor: 'rgba(13,110,253,.7)', borderRadius: 6 }]
+        },
+        options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false } }, scales: { y: { ticks: { callback: v => v.toLocaleString('fr-FR') } } } }
+      });
+    }
+  } catch (err) {
+    container.innerHTML = `<div class="alert alert-danger"><i class="fas fa-exclamation-circle"></i> ${err.message}</div>`;
+  }
+}
+
+function statCard(icon, label, value, change, color, bg) {
+  return `
+    <div class="stat-card">
+      <div class="stat-icon" style="background:${bg};color:${color}"><i class="fas ${icon}"></i></div>
+      <div class="stat-info">
+        <div class="stat-value" style="color:${color}">${value}</div>
+        <div class="stat-label">${label}</div>
+        ${change ? `<div class="stat-change" style="color:${color}">${change}</div>` : ''}
+      </div>
+    </div>`;
+}
+
+// ============================================================
+// CLIENTS
+// ============================================================
+async function renderClients(container) {
+  let page = 1, search = '';
+
+  async function load() {
+    const qs = `?page=${page}&limit=15${search ? '&search=' + encodeURIComponent(search) : ''}`;
+    const { data, total, pages } = await api.get('/clients' + qs);
+
+    container.innerHTML = `
+      <div class="page-header">
+        <h1>Clients <span style="font-size:.9rem;font-weight:400;color:var(--text-muted)">(${total})</span></h1>
+        <button class="btn btn-primary" onclick="openClientModal()"><i class="fas fa-plus"></i> Nouveau Client</button>
+      </div>
+      <div class="card">
+        <div class="card-header">
+          <div class="search-box"><i class="fas fa-search"></i><input id="client-search" class="form-control" placeholder="Rechercher..." value="${search}"></div>
+        </div>
+        <div class="table-responsive">
+          <table>
+            <thead><tr><th>Nom</th><th>Téléphone</th><th>Email</th><th>Adresse</th><th>Inscription</th><th>Actions</th></tr></thead>
+            <tbody id="clients-tbody">
+              ${data.length ? data.map(c => `
+                <tr>
+                  <td><strong>${c.nom}</strong>${c.entreprise ? `<br><small class="text-muted">${c.entreprise}</small>` : ''}</td>
+                  <td>${c.telephone}</td>
+                  <td>${c.email || '-'}</td>
+                  <td>${c.adresse || '-'}</td>
+                  <td>${formatDate(c.createdAt)}</td>
+                  <td>
+                    <div class="d-flex gap-2">
+                      <button class="btn btn-sm btn-outline-primary" onclick="openClientModal('${c._id}')"><i class="fas fa-edit"></i></button>
+                      <button class="btn btn-sm btn-danger" onclick="deleteClient('${c._id}','${c.nom}')"><i class="fas fa-trash"></i></button>
+                    </div>
+                  </td>
+                </tr>`).join('') : '<tr><td colspan="6"><div class="empty-state"><i class="fas fa-users"></i><p>Aucun client</p></div></td></tr>'}
+            </tbody>
+          </table>
+        </div>
+        <div class="card-body" style="display:flex;justify-content:flex-end">
+          <div id="clients-pagination" class="pagination"></div>
+        </div>
+      </div>
+    `;
+
+    renderPagination('clients-pagination', page, pages, (p) => { page = p; load(); });
+
+    document.getElementById('client-search').addEventListener('input', debounce(e => {
+      search = e.target.value; page = 1; load();
+    }));
+  }
+
+  await load();
+}
+
+window.openClientModal = async (id = null) => {
+  let client = {};
+  if (id) {
+    const { data } = await api.get(`/clients/${id}`);
+    client = data;
+  }
+  openModal('Client', `
+    <div class="form-group"><label class="form-label">Nom *</label><input class="form-control" id="c-nom" value="${client.nom || ''}"></div>
+    <div class="form-group"><label class="form-label">Téléphone *</label><input class="form-control" id="c-tel" value="${client.telephone || ''}"></div>
+    <div class="form-group"><label class="form-label">Email</label><input class="form-control" id="c-email" type="email" value="${client.email || ''}"></div>
+    <div class="form-group"><label class="form-label">Entreprise</label><input class="form-control" id="c-entreprise" value="${client.entreprise || ''}"></div>
+    <div class="form-group"><label class="form-label">Adresse</label><textarea class="form-control" id="c-adresse" rows="2">${client.adresse || ''}</textarea></div>
+    <div class="form-group"><label class="form-label">Notes</label><textarea class="form-control" id="c-notes" rows="2">${client.notes || ''}</textarea></div>
+  `, async () => {
+    const body = {
+      nom: document.getElementById('c-nom').value,
+      telephone: document.getElementById('c-tel').value,
+      email: document.getElementById('c-email').value,
+      entreprise: document.getElementById('c-entreprise').value,
+      adresse: document.getElementById('c-adresse').value,
+      notes: document.getElementById('c-notes').value,
+    };
+    if (!body.nom || !body.telephone) { toast('Nom et téléphone requis', 'error'); return false; }
+    if (id) await api.put(`/clients/${id}`, body);
+    else await api.post('/clients', body);
+    toast(id ? 'Client modifié' : 'Client créé', 'success');
+    navigateTo('clients');
+  });
+};
+
+window.deleteClient = async (id, nom) => {
+  if (!confirm(`Supprimer ${nom} ?`)) return;
+  try { await api.delete(`/clients/${id}`); toast('Client supprimé'); navigateTo('clients'); }
+  catch (e) { toast(e.message, 'error'); }
+};
+
+// ============================================================
+// PRESTATIONS
+// ============================================================
+async function renderPrestations(container) {
+  const { data } = await api.get('/prestations');
+  const isAdmin = App.user.role === 'admin';
+
+  container.innerHTML = `
+    <div class="page-header">
+      <h1>Catalogue</h1>
+      ${isAdmin ? `<button class="btn btn-primary" onclick="openPrestationModal()"><i class="fas fa-plus"></i> Nouvelle Prestation</button>` : ''}
+    </div>
+    <div class="card">
+      <div class="table-responsive">
+        <table>
+          <thead><tr><th>Nom</th><th>Catégorie</th><th>Prix Unitaire</th><th>Unité</th>${isAdmin ? '<th>Actions</th>' : ''}</tr></thead>
+          <tbody>
+            ${data.map(p => `
+              <tr>
+                <td><strong>${p.nom}</strong>${p.description ? `<br><small class="text-muted">${p.description}</small>` : ''}</td>
+                <td><span class="badge badge-primary">${categorieLabels[p.categorie] || p.categorie}</span></td>
+                <td class="fw-bold text-primary">${formatMoney(p.prixUnitaire, App.params.devise)}</td>
+                <td>${p.unite}</td>
+                ${isAdmin ? `<td><div class="d-flex gap-2">
+                  <button class="btn btn-sm btn-outline-primary" onclick="openPrestationModal('${p._id}')"><i class="fas fa-edit"></i></button>
+                  <button class="btn btn-sm btn-danger" onclick="deletePrestation('${p._id}','${p.nom}')"><i class="fas fa-trash"></i></button>
+                </div></td>` : ''}
+              </tr>`).join('') || '<tr><td colspan="5"><div class="empty-state"><i class="fas fa-concierge-bell"></i><p>Aucune prestation</p></div></td></tr>'}
+          </tbody>
+        </table>
+      </div>
+    </div>`;
+}
+
+window.openPrestationModal = async (id = null) => {
+  let p = {};
+  if (id) { const { data } = await api.get(`/prestations`); p = data.find(x => x._id === id) || {}; }
+  const cats = Object.entries(categorieLabels).map(([v, l]) => `<option value="${v}" ${p.categorie === v ? 'selected' : ''}>${l}</option>`).join('');
+  openModal('Prestation', `
+    <div class="form-group"><label class="form-label">Nom *</label><input class="form-control" id="p-nom" value="${p.nom || ''}"></div>
+    <div class="form-group"><label class="form-label">Catégorie *</label><select class="form-select" id="p-cat"><option value="">-- Choisir --</option>${cats}</select></div>
+    <div class="form-group"><label class="form-label">Prix Unitaire *</label><input class="form-control" id="p-prix" type="number" value="${p.prixUnitaire || ''}"></div>
+    <div class="form-group"><label class="form-label">Unité</label><input class="form-control" id="p-unite" value="${p.unite || 'forfait'}"></div>
+    <div class="form-group"><label class="form-label">Description</label><textarea class="form-control" id="p-desc" rows="2">${p.description || ''}</textarea></div>
+  `, async () => {
+    const body = { nom: document.getElementById('p-nom').value, categorie: document.getElementById('p-cat').value, prixUnitaire: +document.getElementById('p-prix').value, unite: document.getElementById('p-unite').value, description: document.getElementById('p-desc').value };
+    if (!body.nom || !body.categorie || !body.prixUnitaire) { toast('Champs requis manquants', 'error'); return false; }
+    if (id) await api.put(`/prestations/${id}`, body);
+    else await api.post('/prestations', body);
+    toast(id ? 'Prestation modifiée' : 'Prestation créée', 'success');
+    navigateTo('prestations');
+  });
+};
+
+window.deletePrestation = async (id, nom) => {
+  if (!confirm(`Supprimer "${nom}" ?`)) return;
+  try { await api.delete(`/prestations/${id}`); toast('Prestation supprimée'); navigateTo('prestations'); }
+  catch (e) { toast(e.message, 'error'); }
+};
+
+// ============================================================
+// FACTURES
+// ============================================================
+async function renderFactures(container) {
+  let page = 1, statut = '';
+
+  async function load() {
+    const qs = `?page=${page}&limit=15${statut ? '&statut=' + statut : ''}`;
+    const { data, total, pages } = await api.get('/factures' + qs);
+
+    container.innerHTML = `
+      <div class="page-header">
+        <h1>Factures <span style="font-size:.9rem;font-weight:400;color:var(--text-muted)">(${total})</span></h1>
+        <button class="btn btn-primary" onclick="openFactureModal()"><i class="fas fa-plus"></i> Nouvelle Facture</button>
+      </div>
+      <div class="card">
+        <div class="card-header">
+          <select class="form-select" style="width:180px" id="facture-statut">
+            <option value="">Tous les statuts</option>
+            <option value="brouillon" ${statut==='brouillon'?'selected':''}>Brouillon</option>
+            <option value="envoyee" ${statut==='envoyee'?'selected':''}>Envoyée</option>
+            <option value="payee" ${statut==='payee'?'selected':''}>Payée</option>
+            <option value="annulee" ${statut==='annulee'?'selected':''}>Annulée</option>
+          </select>
+        </div>
+        <div class="table-responsive">
+          <table>
+            <thead><tr><th>N° Facture</th><th>Client</th><th>Date</th><th>Total</th><th>Statut</th><th>Actions</th></tr></thead>
+            <tbody>
+              ${data.map(f => `
+                <tr>
+                  <td class="fw-bold">${f.numero}</td>
+                  <td>${f.client?.nom || '-'}</td>
+                  <td>${formatDate(f.createdAt)}</td>
+                  <td class="fw-bold text-primary">${formatMoney(f.total, App.params.devise)}</td>
+                  <td>${statusBadge(f.statut)}</td>
+                  <td>
+                    <div class="d-flex gap-2">
+                      <a href="${API_BASE.replace('/api','')}/api/factures/${f._id}/pdf?token=${api.getToken()}" target="_blank" class="btn btn-sm btn-success" title="PDF"><i class="fas fa-file-pdf"></i></a>
+                      ${f.statut !== 'payee' && f.statut !== 'annulee' ? `<button class="btn btn-sm btn-warning" onclick="marquerPayee('${f._id}')"><i class="fas fa-check"></i> Payée</button>` : ''}
+                      ${f.statut !== 'payee' ? `<button class="btn btn-sm btn-danger" onclick="deleteFacture('${f._id}','${f.numero}')"><i class="fas fa-trash"></i></button>` : ''}
+                    </div>
+                  </td>
+                </tr>`).join('') || '<tr><td colspan="6"><div class="empty-state"><i class="fas fa-file-invoice"></i><p>Aucune facture</p></div></td></tr>'}
+            </tbody>
+          </table>
+        </div>
+        <div class="card-body" style="display:flex;justify-content:flex-end">
+          <div id="factures-pagination" class="pagination"></div>
+        </div>
+      </div>`;
+
+    renderPagination('factures-pagination', page, pages, p => { page = p; load(); });
+    document.getElementById('facture-statut').addEventListener('change', e => { statut = e.target.value; page = 1; load(); });
+  }
+  await load();
+}
+
+window.marquerPayee = async (id) => {
+  try {
+    await api.put(`/factures/${id}/statut`, { statut: 'payee' });
+    toast('Facture marquée payée', 'success');
+    navigateTo('factures');
+  } catch (e) { toast(e.message, 'error'); }
+};
+
+window.deleteFacture = async (id, num) => {
+  if (!confirm(`Supprimer la facture ${num} ?`)) return;
+  try { await api.delete(`/factures/${id}`); toast('Facture supprimée'); navigateTo('factures'); }
+  catch (e) { toast(e.message, 'error'); }
+};
+
+window.openFactureModal = async () => {
+  const [clientsRes, prestationsRes] = await Promise.all([api.get('/clients'), api.get('/prestations')]);
+  const clients = clientsRes.data;
+  const prestations = prestationsRes.data;
+
+  const clientOpts = clients.map(c => `<option value="${c._id}">${c.nom}</option>`).join('');
+  const prestOpts = prestations.map(p => `<option value="${p._id}" data-prix="${p.prixUnitaire}">${p.nom} - ${formatMoney(p.prixUnitaire, App.params.devise)}</option>`).join('');
+
+  openModal('Nouvelle Facture', `
+    <div class="form-group"><label class="form-label">Client *</label><select class="form-select" id="f-client"><option value="">-- Choisir client --</option>${clientOpts}</select></div>
+    <div class="form-group"><label class="form-label">Date d'échéance</label><input class="form-control" id="f-echeance" type="date"></div>
+    <hr>
+    <div class="d-flex justify-content-between align-items-center mb-3">
+      <strong>Lignes de facturation</strong>
+      <button class="btn btn-sm btn-outline-primary" onclick="addLigneFacture()"><i class="fas fa-plus"></i> Ajouter</button>
+    </div>
+    <div id="facture-lignes"></div>
+    <hr>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:1rem">
+      <div class="form-group"><label class="form-label">Remise (%)</label><input class="form-control" id="f-remise" type="number" value="0" min="0" max="100" oninput="calcFactureTotal()"></div>
+      <div class="form-group"><label class="form-label">TVA (%)</label><input class="form-control" id="f-tva" type="number" value="0" min="0" oninput="calcFactureTotal()"></div>
+    </div>
+    <div class="form-group"><label class="form-label">Notes</label><textarea class="form-control" id="f-notes" rows="2"></textarea></div>
+    <div class="card" style="padding:1rem;text-align:right">
+      <div id="facture-total-display" style="font-size:1.2rem;font-weight:800;color:var(--primary)">Total : 0 ${App.params.devise}</div>
+    </div>
+  `, async () => {
+    const ligneEls = document.querySelectorAll('.facture-ligne');
+    const lignes = [...ligneEls].map(el => ({
+      designation: el.querySelector('.ligne-designation').value,
+      quantite: +el.querySelector('.ligne-qte').value,
+      prixUnitaire: +el.querySelector('.ligne-prix').value,
+    })).filter(l => l.designation && l.quantite > 0 && l.prixUnitaire > 0);
+
+    const clientId = document.getElementById('f-client').value;
+    if (!clientId) { toast('Sélectionner un client', 'error'); return false; }
+    if (!lignes.length) { toast('Ajouter au moins une ligne', 'error'); return false; }
+
+    await api.post('/factures', {
+      client: clientId,
+      lignes,
+      remise: +document.getElementById('f-remise').value,
+      tva: +document.getElementById('f-tva').value,
+      notes: document.getElementById('f-notes').value,
+      dateEcheance: document.getElementById('f-echeance').value || null,
+    });
+    toast('Facture créée', 'success');
+    navigateTo('factures');
+  }, 'lg');
+
+  // Store prestations for later use
+  window._prestOptions = prestOpts;
+  addLigneFacture();
+};
+
+window.addLigneFacture = () => {
+  const container = document.getElementById('facture-lignes');
+  const idx = container.children.length;
+  const div = document.createElement('div');
+  div.className = 'facture-ligne';
+  div.style.cssText = 'display:grid;grid-template-columns:2fr 1fr 1fr auto;gap:.5rem;margin-bottom:.5rem;align-items:end';
+  div.innerHTML = `
+    <div><label class="form-label" style="font-size:.75rem">Désignation</label><input class="form-control ligne-designation" placeholder="Description du service" oninput="calcFactureTotal()"></div>
+    <div><label class="form-label" style="font-size:.75rem">Qté</label><input class="form-control ligne-qte" type="number" value="1" min="1" oninput="calcFactureTotal()"></div>
+    <div><label class="form-label" style="font-size:.75rem">Prix U.</label><input class="form-control ligne-prix" type="number" value="0" min="0" oninput="calcFactureTotal()"></div>
+    <button class="btn btn-sm btn-danger" style="margin-top:1.5rem" onclick="this.closest('.facture-ligne').remove();calcFactureTotal()"><i class="fas fa-times"></i></button>
+  `;
+  container.appendChild(div);
+};
+
+window.calcFactureTotal = () => {
+  const lignes = document.querySelectorAll('.facture-ligne');
+  let sousTotal = 0;
+  lignes.forEach(l => {
+    const q = +l.querySelector('.ligne-qte').value || 0;
+    const p = +l.querySelector('.ligne-prix').value || 0;
+    sousTotal += q * p;
+  });
+  const remise = +document.getElementById('f-remise')?.value || 0;
+  const tva = +document.getElementById('f-tva')?.value || 0;
+  const apresRemise = sousTotal - (sousTotal * remise / 100);
+  const total = apresRemise + (apresRemise * tva / 100);
+  const el = document.getElementById('facture-total-display');
+  if (el) el.textContent = `Total : ${formatMoney(total, App.params.devise)}`;
+};
+
+// ============================================================
+// DEPENSES
+// ============================================================
+async function renderDepenses(container) {
+  let page = 1;
+
+  async function load() {
+    const { data, total, pages } = await api.get(`/depenses?page=${page}&limit=20`);
+
+    container.innerHTML = `
+      <div class="page-header">
+        <h1>Dépenses <span style="font-size:.9rem;font-weight:400;color:var(--text-muted)">(${total})</span></h1>
+        <button class="btn btn-primary" onclick="openDepenseModal()"><i class="fas fa-plus"></i> Nouvelle Dépense</button>
+      </div>
+      <div class="card">
+        <div class="table-responsive">
+          <table>
+            <thead><tr><th>Date</th><th>Description</th><th>Catégorie</th><th>Montant</th><th>Mode</th><th>Actions</th></tr></thead>
+            <tbody>
+              ${data.map(d => `
+                <tr>
+                  <td>${formatDate(d.date)}</td>
+                  <td>${d.description}</td>
+                  <td><span class="badge badge-secondary">${categorieLabels[d.categorie] || d.categorie}</span></td>
+                  <td class="fw-bold text-danger">${formatMoney(d.montant, App.params.devise)}</td>
+                  <td>${d.modePaiement}</td>
+                  <td><div class="d-flex gap-2">
+                    <button class="btn btn-sm btn-outline-primary" onclick="openDepenseModal('${d._id}')"><i class="fas fa-edit"></i></button>
+                    <button class="btn btn-sm btn-danger" onclick="deleteDepense('${d._id}')"><i class="fas fa-trash"></i></button>
+                  </div></td>
+                </tr>`).join('') || '<tr><td colspan="6"><div class="empty-state"><i class="fas fa-receipt"></i><p>Aucune dépense</p></div></td></tr>'}
+            </tbody>
+          </table>
+        </div>
+        <div class="card-body d-flex justify-content-end"><div id="dep-pagination" class="pagination"></div></div>
+      </div>`;
+
+    renderPagination('dep-pagination', page, pages, p => { page = p; load(); });
+  }
+  await load();
+}
+
+window.openDepenseModal = async (id = null) => {
+  let d = {};
+  if (id) {
+    const { data: depenses } = await api.get(`/depenses?limit=200`);
+    d = depenses.find(x => x._id === id) || {};
+  }
+  const cats = ['achat_materiel','transport','internet','electricite','salaires','loyer','fournitures','autre'];
+  const catOpts = cats.map(c => `<option value="${c}" ${d.categorie===c?'selected':''}>${categorieLabels[c]}</option>`).join('');
+
+  openModal('Dépense', `
+    <div class="form-group"><label class="form-label">Description *</label><input class="form-control" id="d-desc" value="${d.description||''}"></div>
+    <div class="form-group"><label class="form-label">Catégorie *</label><select class="form-select" id="d-cat"><option value="">-- Choisir --</option>${catOpts}</select></div>
+    <div class="form-group"><label class="form-label">Montant *</label><input class="form-control" id="d-montant" type="number" value="${d.montant||''}"></div>
+    <div class="form-group"><label class="form-label">Date *</label><input class="form-control" id="d-date" type="date" value="${d.date ? d.date.slice(0,10) : new Date().toISOString().slice(0,10)}"></div>
+    <div class="form-group"><label class="form-label">Mode de paiement</label>
+      <select class="form-select" id="d-mode">
+        <option value="especes" ${d.modePaiement==='especes'?'selected':''}>Espèces</option>
+        <option value="virement" ${d.modePaiement==='virement'?'selected':''}>Virement</option>
+        <option value="mobile_money" ${d.modePaiement==='mobile_money'?'selected':''}>Mobile Money</option>
+      </select>
+    </div>
+  `, async () => {
+    const body = { description: document.getElementById('d-desc').value, categorie: document.getElementById('d-cat').value, montant: +document.getElementById('d-montant').value, date: document.getElementById('d-date').value, modePaiement: document.getElementById('d-mode').value };
+    if (!body.description || !body.categorie || !body.montant) { toast('Champs requis manquants', 'error'); return false; }
+    if (id) await api.put(`/depenses/${id}`, body);
+    else await api.post('/depenses', body);
+    toast(id ? 'Dépense modifiée' : 'Dépense créée', 'success');
+    navigateTo('depenses');
+  });
+};
+
+window.deleteDepense = async (id) => {
+  if (!confirm('Supprimer cette dépense ?')) return;
+  try { await api.delete(`/depenses/${id}`); toast('Dépense supprimée'); navigateTo('depenses'); }
+  catch (e) { toast(e.message, 'error'); }
+};
+
+// ============================================================
+// RECETTES
+// ============================================================
+async function renderRecettes(container) {
+  let page = 1;
+
+  async function load() {
+    const { data, total, pages } = await api.get(`/recettes?page=${page}&limit=20`);
+
+    container.innerHTML = `
+      <div class="page-header">
+        <h1>Recettes <span style="font-size:.9rem;font-weight:400;color:var(--text-muted)">(${total})</span></h1>
+        <button class="btn btn-primary" onclick="openRecetteModal()"><i class="fas fa-plus"></i> Enregistrer Recette</button>
+      </div>
+      <div class="card">
+        <div class="table-responsive">
+          <table>
+            <thead><tr><th>Date</th><th>Description</th><th>Client</th><th>Montant</th><th>Mode</th><th>Actions</th></tr></thead>
+            <tbody>
+              ${data.map(r => `
+                <tr>
+                  <td>${formatDate(r.date)}</td>
+                  <td>${r.description}</td>
+                  <td>${r.client?.nom || '-'}</td>
+                  <td class="fw-bold text-success">${formatMoney(r.montant, App.params.devise)}</td>
+                  <td>${r.modePaiement}</td>
+                  <td><button class="btn btn-sm btn-danger" onclick="deleteRecette('${r._id}')"><i class="fas fa-trash"></i></button></td>
+                </tr>`).join('') || '<tr><td colspan="6"><div class="empty-state"><i class="fas fa-coins"></i><p>Aucune recette</p></div></td></tr>'}
+            </tbody>
+          </table>
+        </div>
+        <div class="card-body d-flex justify-content-end"><div id="rec-pagination" class="pagination"></div></div>
+      </div>`;
+    renderPagination('rec-pagination', page, pages, p => { page = p; load(); });
+  }
+  await load();
+}
+
+window.openRecetteModal = async () => {
+  const { data: clients } = await api.get('/clients');
+  const clientOpts = clients.map(c => `<option value="${c._id}">${c.nom}</option>`).join('');
+
+  openModal('Enregistrer une Recette', `
+    <div class="form-group"><label class="form-label">Description *</label><input class="form-control" id="r-desc"></div>
+    <div class="form-group"><label class="form-label">Client</label><select class="form-select" id="r-client"><option value="">-- Optionnel --</option>${clientOpts}</select></div>
+    <div class="form-group"><label class="form-label">Montant *</label><input class="form-control" id="r-montant" type="number"></div>
+    <div class="form-group"><label class="form-label">Date *</label><input class="form-control" id="r-date" type="date" value="${new Date().toISOString().slice(0,10)}"></div>
+    <div class="form-group"><label class="form-label">Mode de paiement</label>
+      <select class="form-select" id="r-mode">
+        <option value="especes">Espèces</option>
+        <option value="virement">Virement</option>
+        <option value="mobile_money">Mobile Money</option>
+      </select>
+    </div>
+  `, async () => {
+    const body = { description: document.getElementById('r-desc').value, client: document.getElementById('r-client').value || null, montant: +document.getElementById('r-montant').value, date: document.getElementById('r-date').value, modePaiement: document.getElementById('r-mode').value };
+    if (!body.description || !body.montant) { toast('Champs requis manquants', 'error'); return false; }
+    await api.post('/recettes', body);
+    toast('Recette enregistrée', 'success');
+    navigateTo('recettes');
+  });
+};
+
+window.deleteRecette = async (id) => {
+  if (!confirm('Supprimer cette recette ?')) return;
+  try { await api.delete(`/recettes/${id}`); toast('Recette supprimée'); navigateTo('recettes'); }
+  catch (e) { toast(e.message, 'error'); }
+};
+
+// ============================================================
+// EMPLOYES
+// ============================================================
+async function renderEmployes(container) {
+  const { data } = await api.get('/employes');
+  const isAdmin = App.user.role === 'admin';
+
+  container.innerHTML = `
+    <div class="page-header">
+      <h1>Employés</h1>
+      ${isAdmin ? `<button class="btn btn-primary" onclick="openEmployeModal()"><i class="fas fa-plus"></i> Nouvel Employé</button>` : ''}
+    </div>
+    <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:1rem">
+      ${data.map(e => `
+        <div class="card">
+          <div class="card-body">
+            <div class="d-flex align-items-center gap-3 mb-3">
+              <div class="avatar" style="width:48px;height:48px;font-size:1.1rem">${e.nom.charAt(0)}</div>
+              <div>
+                <div class="fw-bold">${e.nom}</div>
+                <div class="text-muted" style="font-size:.85rem">${e.fonction}</div>
+              </div>
+              ${isAdmin ? `<div class="ms-auto d-flex gap-2">
+                <button class="btn btn-sm btn-outline-primary" onclick="openEmployeModal('${e._id}')"><i class="fas fa-edit"></i></button>
+                <button class="btn btn-sm btn-danger" onclick="deleteEmploye('${e._id}','${e.nom}')"><i class="fas fa-trash"></i></button>
+              </div>` : ''}
+            </div>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:.5rem;font-size:.85rem">
+              <div><i class="fas fa-phone text-muted"></i> ${e.telephone}</div>
+              <div><i class="fas fa-coins text-muted"></i> ${formatMoney(e.salaire, App.params.devise)}</div>
+              <div><i class="fas fa-calendar text-muted"></i> ${formatDate(e.dateEmbauche)}</div>
+              ${e.email ? `<div><i class="fas fa-envelope text-muted"></i> ${e.email}</div>` : ''}
+            </div>
+          </div>
+        </div>`).join('') || '<div class="empty-state"><i class="fas fa-user-tie"></i><p>Aucun employé</p></div>'}
+    </div>`;
+}
+
+window.openEmployeModal = async (id = null) => {
+  let e = {};
+  if (id) { const { data } = await api.get('/employes'); e = data.find(x => x._id === id) || {}; }
+  openModal('Employé', `
+    <div class="form-group"><label class="form-label">Nom *</label><input class="form-control" id="e-nom" value="${e.nom||''}"></div>
+    <div class="form-group"><label class="form-label">Fonction *</label><input class="form-control" id="e-fonction" value="${e.fonction||''}"></div>
+    <div class="form-group"><label class="form-label">Téléphone *</label><input class="form-control" id="e-tel" value="${e.telephone||''}"></div>
+    <div class="form-group"><label class="form-label">Email</label><input class="form-control" id="e-email" type="email" value="${e.email||''}"></div>
+    <div class="form-group"><label class="form-label">Salaire *</label><input class="form-control" id="e-salaire" type="number" value="${e.salaire||''}"></div>
+    <div class="form-group"><label class="form-label">Date d'embauche *</label><input class="form-control" id="e-date" type="date" value="${e.dateEmbauche ? e.dateEmbauche.slice(0,10) : ''}"></div>
+    <div class="form-group"><label class="form-label">Adresse</label><input class="form-control" id="e-adresse" value="${e.adresse||''}"></div>
+  `, async () => {
+    const body = { nom: document.getElementById('e-nom').value, fonction: document.getElementById('e-fonction').value, telephone: document.getElementById('e-tel').value, email: document.getElementById('e-email').value, salaire: +document.getElementById('e-salaire').value, dateEmbauche: document.getElementById('e-date').value, adresse: document.getElementById('e-adresse').value };
+    if (!body.nom || !body.fonction || !body.telephone || !body.salaire || !body.dateEmbauche) { toast('Champs requis manquants', 'error'); return false; }
+    if (id) await api.put(`/employes/${id}`, body);
+    else await api.post('/employes', body);
+    toast(id ? 'Employé modifié' : 'Employé créé', 'success');
+    navigateTo('employes');
+  });
+};
+
+window.deleteEmploye = async (id, nom) => {
+  if (!confirm(`Supprimer ${nom} ?`)) return;
+  try { await api.delete(`/employes/${id}`); toast('Employé supprimé'); navigateTo('employes'); }
+  catch (e) { toast(e.message, 'error'); }
+};
+
+// ============================================================
+// STOCKS
+// ============================================================
+async function renderStocks(container) {
+  const { data, alertes } = await api.get('/stocks');
+  const isAdmin = App.user.role === 'admin';
+
+  container.innerHTML = `
+    <div class="page-header">
+      <h1>Stocks ${alertes > 0 ? `<span class="badge badge-danger">${alertes} alerte${alertes > 1 ? 's' : ''}</span>` : ''}</h1>
+      ${isAdmin ? `<button class="btn btn-primary" onclick="openStockModal()"><i class="fas fa-plus"></i> Nouveau Produit</button>` : ''}
+    </div>
+    <div class="card">
+      <div class="table-responsive">
+        <table>
+          <thead><tr><th>Produit</th><th>Catégorie</th><th>Quantité</th><th>Seuil Alerte</th><th>Prix Vente</th><th>Actions</th></tr></thead>
+          <tbody>
+            ${data.map(s => `
+              <tr class="${s.quantite <= s.seuilAlerte ? 'stock-low' : ''}">
+                <td>
+                  <strong>${s.nom}</strong>${s.reference ? ` <small class="text-muted">(${s.reference})</small>` : ''}
+                  ${s.quantite <= s.seuilAlerte ? ' <span class="badge badge-danger">Stock bas</span>' : ''}
+                </td>
+                <td><span class="badge badge-secondary">${categorieLabels[s.categorie] || s.categorie}</span></td>
+                <td class="fw-bold" style="color:${s.quantite <= s.seuilAlerte ? 'var(--danger)' : 'var(--success)'}">${s.quantite}</td>
+                <td>${s.seuilAlerte}</td>
+                <td>${s.prixVente ? formatMoney(s.prixVente, App.params.devise) : '-'}</td>
+                <td><div class="d-flex gap-2">
+                  <button class="btn btn-sm btn-success" onclick="mouvementStock('${s._id}','entree','${s.nom}')"><i class="fas fa-plus"></i></button>
+                  <button class="btn btn-sm btn-warning" onclick="mouvementStock('${s._id}','sortie','${s.nom}')"><i class="fas fa-minus"></i></button>
+                  ${isAdmin ? `<button class="btn btn-sm btn-outline-primary" onclick="openStockModal('${s._id}')"><i class="fas fa-edit"></i></button>
+                  <button class="btn btn-sm btn-danger" onclick="deleteStock('${s._id}','${s.nom}')"><i class="fas fa-trash"></i></button>` : ''}
+                </div></td>
+              </tr>`).join('') || '<tr><td colspan="6"><div class="empty-state"><i class="fas fa-box-open"></i><p>Aucun produit</p></div></td></tr>'}
+          </tbody>
+        </table>
+      </div>
+    </div>`;
+}
+
+window.mouvementStock = (id, type, nom) => {
+  openModal(`${type === 'entree' ? 'Entrée' : 'Sortie'} - ${nom}`, `
+    <div class="form-group"><label class="form-label">Quantité *</label><input class="form-control" id="mv-qte" type="number" min="1" value="1"></div>
+    <div class="form-group"><label class="form-label">Motif</label><input class="form-control" id="mv-motif"></div>
+  `, async () => {
+    const qte = +document.getElementById('mv-qte').value;
+    if (!qte || qte < 1) { toast('Quantité invalide', 'error'); return false; }
+    await api.post(`/stocks/${id}/mouvement`, { type, quantite: qte, motif: document.getElementById('mv-motif').value });
+    toast(`${type === 'entree' ? 'Entrée' : 'Sortie'} enregistrée`, 'success');
+    navigateTo('stocks');
+  });
+};
+
+window.openStockModal = async (id = null) => {
+  let s = {};
+  if (id) { const { data } = await api.get('/stocks'); s = data.find(x => x._id === id) || {}; }
+  const cats = ['ordinateurs','claviers','souris','disques_durs','imprimantes','cables_reseau','autre'];
+  const catOpts = cats.map(c => `<option value="${c}" ${s.categorie===c?'selected':''}>${categorieLabels[c]}</option>`).join('');
+
+  openModal('Produit', `
+    <div class="form-group"><label class="form-label">Nom *</label><input class="form-control" id="s-nom" value="${s.nom||''}"></div>
+    <div class="form-group"><label class="form-label">Catégorie *</label><select class="form-select" id="s-cat"><option value="">-- Choisir --</option>${catOpts}</select></div>
+    <div class="form-group"><label class="form-label">Référence</label><input class="form-control" id="s-ref" value="${s.reference||''}"></div>
+    <div class="form-group"><label class="form-label">Quantité initiale</label><input class="form-control" id="s-qte" type="number" value="${s.quantite||0}"></div>
+    <div class="form-group"><label class="form-label">Seuil d'alerte</label><input class="form-control" id="s-seuil" type="number" value="${s.seuilAlerte||5}"></div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:1rem">
+      <div class="form-group"><label class="form-label">Prix Achat</label><input class="form-control" id="s-pachat" type="number" value="${s.prixAchat||''}"></div>
+      <div class="form-group"><label class="form-label">Prix Vente</label><input class="form-control" id="s-pvente" type="number" value="${s.prixVente||''}"></div>
+    </div>
+    <div class="form-group"><label class="form-label">Fournisseur</label><input class="form-control" id="s-fourn" value="${s.fournisseur||''}"></div>
+  `, async () => {
+    const body = { nom: document.getElementById('s-nom').value, categorie: document.getElementById('s-cat').value, reference: document.getElementById('s-ref').value, quantite: +document.getElementById('s-qte').value, seuilAlerte: +document.getElementById('s-seuil').value, prixAchat: +document.getElementById('s-pachat').value||undefined, prixVente: +document.getElementById('s-pvente').value||undefined, fournisseur: document.getElementById('s-fourn').value };
+    if (!body.nom || !body.categorie) { toast('Champs requis manquants', 'error'); return false; }
+    if (id) await api.put(`/stocks/${id}`, body);
+    else await api.post('/stocks', body);
+    toast(id ? 'Produit modifié' : 'Produit créé', 'success');
+    navigateTo('stocks');
+  });
+};
+
+window.deleteStock = async (id, nom) => {
+  if (!confirm(`Supprimer "${nom}" ?`)) return;
+  try { await api.delete(`/stocks/${id}`); toast('Produit supprimé'); navigateTo('stocks'); }
+  catch (e) { toast(e.message, 'error'); }
+};
+
+// ============================================================
+// RAPPORTS
+// ============================================================
+async function renderRapports(container) {
+  let type = 'mois';
+
+  async function load() {
+    const { data } = await api.get(`/rapports?type=${type}`);
+    const d = App.params.devise || 'FCFA';
+
+    container.innerHTML = `
+      <div class="page-header">
+        <h1>Rapports & Statistiques</h1>
+        <div class="d-flex gap-2">
+          <a href="${API_BASE.replace('/api','')}/api/rapports/pdf?type=${type}&token=${api.getToken()}" target="_blank" class="btn btn-danger"><i class="fas fa-file-pdf"></i> PDF</a>
+          <a href="${API_BASE.replace('/api','')}/api/rapports/excel?type=${type}&token=${api.getToken()}" class="btn btn-success"><i class="fas fa-file-excel"></i> Excel</a>
+        </div>
+      </div>
+      <div class="d-flex gap-2 mb-3 flex-wrap">
+        ${['jour','semaine','mois','annee'].map(t => `<button class="btn ${type===t?'btn-primary':'btn-outline-primary'}" onclick="window._changeRapportType('${t}')">${t.charAt(0).toUpperCase()+t.slice(1)}</button>`).join('')}
+      </div>
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:1rem;margin-bottom:1.5rem">
+        ${statCard('fa-arrow-up','Total Recettes',formatMoney(data.totalRecettes,d),'','#28a745','rgba(40,167,69,.12)')}
+        ${statCard('fa-arrow-down','Total Dépenses',formatMoney(data.totalDepenses,d),'','#dc3545','rgba(220,53,69,.12)')}
+        ${statCard('fa-chart-line','Bénéfice Net',formatMoney(data.benefice,d),'',data.benefice>=0?'#28a745':'#dc3545',data.benefice>=0?'rgba(40,167,69,.12)':'rgba(220,53,69,.12)')}
+      </div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:1rem">
+        <div class="card">
+          <div class="card-header">Recettes par mode de paiement</div>
+          <div class="card-body"><div class="chart-container"><canvas id="chart-recettes"></canvas></div></div>
+        </div>
+        <div class="card">
+          <div class="card-header">Dépenses par catégorie</div>
+          <div class="card-body"><div class="chart-container"><canvas id="chart-depenses"></canvas></div></div>
+        </div>
+      </div>`;
+
+    window._changeRapportType = (t) => { type = t; load(); };
+
+    if (data.recettesParMode.length) {
+      new Chart(document.getElementById('chart-recettes'), {
+        type: 'doughnut',
+        data: { labels: data.recettesParMode.map(r => r._id), datasets: [{ data: data.recettesParMode.map(r => r.total), backgroundColor: ['#0d6efd','#28a745','#ffc107','#17a2b8'] }] },
+        options: { responsive: true, maintainAspectRatio: false }
+      });
+    }
+    if (data.depensesParCategorie.length) {
+      new Chart(document.getElementById('chart-depenses'), {
+        type: 'doughnut',
+        data: { labels: data.depensesParCategorie.map(d => categorieLabels[d._id]||d._id), datasets: [{ data: data.depensesParCategorie.map(d => d.total), backgroundColor: ['#dc3545','#fd7e14','#6f42c1','#20c997','#e83e8c','#6c757d'] }] },
+        options: { responsive: true, maintainAspectRatio: false }
+      });
+    }
+  }
+  await load();
+}
+
+// ============================================================
+// JOURNAL
+// ============================================================
+async function renderJournal(container) {
+  const { data } = await api.get('/journal');
+  container.innerHTML = `
+    <div class="page-header"><h1>Journal d'Activité</h1></div>
+    <div class="card">
+      <div class="table-responsive">
+        <table>
+          <thead><tr><th>Date/Heure</th><th>Utilisateur</th><th>Module</th><th>Action</th></tr></thead>
+          <tbody>
+            ${data.map(j => `
+              <tr>
+                <td style="white-space:nowrap">${formatDateTime(j.createdAt)}</td>
+                <td>${j.utilisateur?.nom || '-'}</td>
+                <td><span class="badge badge-primary">${j.module}</span></td>
+                <td>${j.action}</td>
+              </tr>`).join('') || '<tr><td colspan="4"><div class="empty-state"><i class="fas fa-clipboard-list"></i><p>Journal vide</p></div></td></tr>'}
+          </tbody>
+        </table>
+      </div>
+    </div>`;
+}
+
+// ============================================================
+// PARAMETRES
+// ============================================================
+async function renderParametres(container) {
+  const { data: p } = await api.get('/parametres');
+
+  container.innerHTML = `
+    <div class="page-header"><h1>Paramètres de l'Entreprise</h1></div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:1.5rem;max-width:900px">
+      <div class="card">
+        <div class="card-header"><i class="fas fa-building"></i> Informations Générales</div>
+        <div class="card-body">
+          <form id="form-params">
+            <div class="form-group"><label class="form-label">Nom de l'entreprise</label><input class="form-control" id="param-nom" value="${p.nomEntreprise||''}"></div>
+            <div class="form-group"><label class="form-label">Téléphone</label><input class="form-control" id="param-tel" value="${p.telephone||''}"></div>
+            <div class="form-group"><label class="form-label">Email</label><input class="form-control" id="param-email" value="${p.email||''}"></div>
+            <div class="form-group"><label class="form-label">Adresse</label><textarea class="form-control" id="param-adresse" rows="2">${p.adresse||''}</textarea></div>
+            <div class="form-group"><label class="form-label">Site Web</label><input class="form-control" id="param-site" value="${p.siteWeb||''}"></div>
+            <div class="form-group"><label class="form-label">Devise</label><input class="form-control" id="param-devise" value="${p.devise||'FCFA'}"></div>
+            <div class="form-group"><label class="form-label">Taux TVA (%)</label><input class="form-control" id="param-tva" type="number" value="${p.tauxTVA||0}"></div>
+            <div class="form-group"><label class="form-label">Pied de page facture</label><textarea class="form-control" id="param-piedpage" rows="2">${p.piedPage||''}</textarea></div>
+            <button class="btn btn-primary w-100" type="submit"><i class="fas fa-save"></i> Enregistrer</button>
+          </form>
+        </div>
+      </div>
+      <div class="card">
+        <div class="card-header"><i class="fas fa-palette"></i> Interface & Apparence</div>
+        <div class="card-body">
+          <div class="form-group"><label class="form-label">Couleur principale</label>
+            <input type="color" class="form-control" id="param-couleur" value="${p.couleurPrimaire||'#0d6efd'}" style="height:50px">
+          </div>
+          <div class="form-group mt-3"><label class="form-label">Thème de l'interface</label>
+            <div class="d-flex gap-3 mt-2">
+              <label class="toggle-switch">
+                <input type="checkbox" id="theme-mode" ${localStorage.getItem('kmk_theme')==='dark' ? 'checked' : ''} onchange="applyTheme(this.checked?'dark':'light')">
+                <span class="toggle-slider"></span>
+                <span>Mode sombre</span>
+              </label>
+            </div>
+          </div>
+          <hr>
+          <div class="card" style="padding:1rem;background:var(--body-bg)">
+            <h6><i class="fas fa-key"></i> Changer le mot de passe</h6>
+            <form id="form-pwd" style="margin-top:.75rem">
+              <div class="form-group"><label class="form-label">Ancien mot de passe</label><input class="form-control" id="pwd-old" type="password"></div>
+              <div class="form-group"><label class="form-label">Nouveau mot de passe</label><input class="form-control" id="pwd-new" type="password"></div>
+              <button class="btn btn-outline-primary w-100" type="submit"><i class="fas fa-lock"></i> Modifier</button>
+            </form>
+          </div>
+        </div>
+      </div>
+    </div>`;
+
+  document.getElementById('form-params').addEventListener('submit', async e => {
+    e.preventDefault();
+    try {
+      const body = {
+        nomEntreprise: document.getElementById('param-nom').value,
+        telephone: document.getElementById('param-tel').value,
+        email: document.getElementById('param-email').value,
+        adresse: document.getElementById('param-adresse').value,
+        siteWeb: document.getElementById('param-site').value,
+        devise: document.getElementById('param-devise').value,
+        tauxTVA: +document.getElementById('param-tva').value,
+        piedPage: document.getElementById('param-piedpage').value,
+        couleurPrimaire: document.getElementById('param-couleur').value,
+      };
+      await api.put('/parametres', body);
+      await loadParams();
+      toast('Paramètres enregistrés', 'success');
+    } catch (err) { toast(err.message, 'error'); }
+  });
+
+  document.getElementById('form-pwd').addEventListener('submit', async e => {
+    e.preventDefault();
+    try {
+      await api.put('/auth/updatepassword', { ancienPassword: document.getElementById('pwd-old').value, nouveauPassword: document.getElementById('pwd-new').value });
+      toast('Mot de passe modifié', 'success');
+      e.target.reset();
+    } catch (err) { toast(err.message, 'error'); }
+  });
+}
+
+// ============================================================
+// USERS (Admin only)
+// ============================================================
+async function renderUsers(container) {
+  const { data } = await api.get('/users');
+
+  container.innerHTML = `
+    <div class="page-header"><h1>Gestion des Utilisateurs</h1></div>
+    <div class="card">
+      <div class="table-responsive">
+        <table>
+          <thead><tr><th>Nom</th><th>Email</th><th>Rôle</th><th>Statut</th><th>Inscrit le</th><th>Actions</th></tr></thead>
+          <tbody>
+            ${data.map(u => `
+              <tr>
+                <td><div class="d-flex align-items-center gap-2"><div class="avatar" style="width:32px;height:32px;font-size:.75rem">${u.nom.charAt(0)}</div>${u.nom}</div></td>
+                <td>${u.email}</td>
+                <td>${statusBadge(u.role)}</td>
+                <td><span class="badge ${u.actif ? 'badge-success' : 'badge-danger'}">${u.actif ? 'Actif' : 'Désactivé'}</span></td>
+                <td>${formatDate(u.createdAt)}</td>
+                <td><div class="d-flex gap-2">
+                  <button class="btn btn-sm btn-outline-primary" onclick="toggleUser('${u._id}')">${u.actif ? 'Désactiver' : 'Activer'}</button>
+                  <select class="form-select" style="width:130px;padding:.3rem .6rem;font-size:.8rem" onchange="changeRole('${u._id}',this.value)">
+                    <option value="employe" ${u.role==='employe'?'selected':''}>Employé</option>
+                    <option value="admin" ${u.role==='admin'?'selected':''}>Admin</option>
+                  </select>
+                </div></td>
+              </tr>`).join('')}
+          </tbody>
+        </table>
+      </div>
+    </div>`;
+}
+
+window.toggleUser = async (id) => {
+  try { await api.put(`/users/${id}/toggle`); toast('Statut modifié'); navigateTo('users'); }
+  catch (e) { toast(e.message, 'error'); }
+};
+window.changeRole = async (id, role) => {
+  try { await api.put(`/users/${id}/role`, { role }); toast('Rôle modifié'); }
+  catch (e) { toast(e.message, 'error'); }
+};
+
+// ============================================================
+// MODAL HELPER
+// ============================================================
+function openModal(title, bodyHTML, onSave, size = '') {
+  const overlay = document.getElementById('modal-overlay');
+  const box = overlay.querySelector('.modal-box');
+  if (size === 'lg') box.style.maxWidth = '800px';
+  else box.style.maxWidth = '600px';
+
+  overlay.querySelector('.modal-title').textContent = title;
+  overlay.querySelector('.modal-body').innerHTML = bodyHTML;
+  overlay.classList.add('open');
+
+  const saveBtn = overlay.querySelector('#modal-save-btn');
+  saveBtn.onclick = async () => {
+    try {
+      showLoader();
+      const result = await onSave();
+      if (result !== false) closeModal();
+    } catch (e) {
+      toast(e.message, 'error');
+    } finally {
+      hideLoader();
+    }
+  };
+}
+
+function closeModal() {
+  document.getElementById('modal-overlay').classList.remove('open');
+}

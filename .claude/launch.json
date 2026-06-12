@@ -1,0 +1,17 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "fiche-kmk",
+      "runtimeExecutable": "node",
+      "runtimeArgs": ["-e", "const h=require('http'),fs=require('fs');h.createServer((q,r)=>{r.writeHead(200,{'Content-Type':'text/html;charset=utf-8'});r.end(fs.readFileSync('fiche_journaliere_KMK_Prestation_Services.html'))}).listen(8766)"],
+      "port": 8766
+    },
+    {
+      "name": "KMK App",
+      "runtimeExecutable": "node",
+      "runtimeArgs": ["serve-preview.js"],
+      "port": 3001
+    }
+  ]
+}

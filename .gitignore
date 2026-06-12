@@ -1,0 +1,6 @@
+.vercel
+node_modules/
+backend/.env
+backend/uploads/
+*.log
+.DS_Store
