@@ -4,6 +4,7 @@ const cors = require('cors');
 const helmet = require('helmet');
 const morgan = require('morgan');
 const rateLimit = require('express-rate-limit');
+const cookieParser = require('cookie-parser');
 const path = require('path');
 const connectDB = require('./config/db');
 
@@ -12,9 +13,17 @@ connectDB();
 const app = express();
 
 // Sécurité
-app.use(helmet({ contentSecurityPolicy: false }));
+app.use(helmet({ contentSecurityPolicy: false, crossOriginResourcePolicy: false }));
+
+const allowedOrigins = (process.env.CLIENT_URL || 'http://localhost:5173')
+  .split(',')
+  .map(o => o.trim());
+
 app.use(cors({
-  origin: process.env.CLIENT_URL || '*',
+  origin: (origin, cb) => {
+    if (!origin || allowedOrigins.includes(origin)) return cb(null, true);
+    cb(new Error('CORS non autorisé'));
+  },
   credentials: true,
 }));
 
@@ -24,6 +33,7 @@ app.use('/api/', limiter);
 // Middlewares
 app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ extended: true }));
+app.use(cookieParser());
 app.use(morgan('dev'));
 app.use('/uploads', express.static(path.join(__dirname, 'uploads')));
 
@@ -40,6 +50,7 @@ app.use('/api/stocks', require('./routes/stocks'));
 app.use('/api/rapports', require('./routes/rapports'));
 app.use('/api/parametres', require('./routes/parametres'));
 app.use('/api/journal', require('./routes/journal'));
+app.use('/api/devis', require('./routes/devis'));
 app.use('/api/users', require('./routes/users'));
 
 // Servir le frontend en production

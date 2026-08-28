@@ -9,7 +9,7 @@ const parametreSchema = new mongoose.Schema({
   logo: { type: String, default: '' },
   couleurPrimaire: { type: String, default: '#0d6efd' },
   couleurSecondaire: { type: String, default: '#6c757d' },
-  devise: { type: String, default: 'FCFA' },
+  devise: { type: String, default: 'GNF' },
   tauxTVA: { type: Number, default: 0 },
   piedPage: { type: String, default: 'Merci pour votre confiance' },
 }, { timestamps: true });

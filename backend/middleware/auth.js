@@ -4,8 +4,13 @@ const User = require('../models/User');
 exports.protect = async (req, res, next) => {
   let token;
 
-  if (req.headers.authorization && req.headers.authorization.startsWith('Bearer')) {
+  if (req.cookies && req.cookies.kmk_token) {
+    token = req.cookies.kmk_token;
+  } else if (req.headers.authorization && req.headers.authorization.startsWith('Bearer')) {
     token = req.headers.authorization.split(' ')[1];
+  } else if (req.query.token) {
+    // Fallback pour les liens de téléchargement (PDF, Excel) en mode dev cross-origin
+    token = req.query.token;
   }
 
   if (!token) {

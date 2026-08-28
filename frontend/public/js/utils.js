@@ -75,6 +75,10 @@ function statusBadge(statut) {
     envoyee:   ['warning',   'Envoyée'],
     payee:     ['success',   'Payée'],
     annulee:   ['danger',    'Annulée'],
+    envoye:    ['primary',   'Envoyé'],
+    accepte:   ['success',   'Accepté'],
+    refuse:    ['danger',    'Refusé'],
+    converti:  ['info',      'Converti'],
     admin:     ['primary',   'Admin'],
     employe:   ['secondary', 'Employé'],
   };

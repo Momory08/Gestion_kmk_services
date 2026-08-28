@@ -159,6 +159,58 @@ exports.generatePDF = async (req, res) => {
   }
 };
 
+exports.addPaiement = async (req, res) => {
+  try {
+    const { montant, date, modePaiement, note } = req.body;
+    const facture = await Facture.findById(req.params.id);
+    if (!facture) return res.status(404).json({ success: false, message: 'Facture introuvable' });
+    if (facture.statut === 'payee') return res.status(400).json({ success: false, message: 'Facture déjà payée intégralement' });
+    if (facture.statut === 'annulee') return res.status(400).json({ success: false, message: 'Impossible d\'ajouter un paiement sur une facture annulée' });
+
+    const resteAPayer = facture.total - facture.montantPaye;
+    if (montant > resteAPayer + 0.01) {
+      return res.status(400).json({ success: false, message: `Le montant dépasse le reste à payer (${resteAPayer.toLocaleString('fr-FR')})` });
+    }
+
+    facture.paiements.push({ montant, date: date || new Date(), modePaiement: modePaiement || 'especes', note });
+    facture.montantPaye = facture.paiements.reduce((sum, p) => sum + p.montant, 0);
+
+    if (facture.montantPaye >= facture.total) {
+      facture.statut = 'payee';
+    } else if (facture.statut === 'brouillon') {
+      facture.statut = 'envoyee';
+    }
+
+    await facture.save();
+    await facture.populate('client', 'nom telephone email');
+    res.json({ success: true, data: facture });
+  } catch (error) {
+    res.status(400).json({ success: false, message: error.message });
+  }
+};
+
+exports.deletePaiement = async (req, res) => {
+  try {
+    const facture = await Facture.findById(req.params.id);
+    if (!facture) return res.status(404).json({ success: false, message: 'Facture introuvable' });
+
+    const paiement = facture.paiements.id(req.params.paiementId);
+    if (!paiement) return res.status(404).json({ success: false, message: 'Paiement introuvable' });
+
+    paiement.deleteOne();
+    facture.montantPaye = facture.paiements.reduce((sum, p) => sum + p.montant, 0);
+
+    if (facture.statut === 'payee' && facture.montantPaye < facture.total) {
+      facture.statut = 'envoyee';
+    }
+
+    await facture.save();
+    res.json({ success: true, data: facture });
+  } catch (error) {
+    res.status(400).json({ success: false, message: error.message });
+  }
+};
+
 exports.deleteFacture = async (req, res) => {
   try {
     const facture = await Facture.findById(req.params.id);

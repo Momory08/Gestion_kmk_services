@@ -42,7 +42,7 @@ async function seed() {
   // Créer paramètres par défaut
   const existParam = await Parametre.countDocuments();
   if (existParam === 0) {
-    await Parametre.create({ nomEntreprise: 'KMK Prestation Services', devise: 'FCFA', tauxTVA: 0, piedPage: 'Merci pour votre confiance - KMK Prestation Services' });
+    await Parametre.create({ nomEntreprise: 'KMK Prestation Services', devise: 'GNF', tauxTVA: 0, piedPage: 'Merci pour votre confiance - KMK Prestation Services' });
     console.log('✅ Paramètres initiaux créés');
   }
 

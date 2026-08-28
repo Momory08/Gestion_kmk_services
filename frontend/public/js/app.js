@@ -3,7 +3,7 @@
 // ============================================================
 const App = {
   user: null,
-  params: { devise: 'FCFA', nomEntreprise: 'KMK Prestation Services' },
+  params: { devise: 'GNF', nomEntreprise: 'KMK Prestation Services' },
   currentPage: null,
   stockAlertes: 0,
   facturesImpayees: 0,
@@ -14,18 +14,12 @@ const App = {
 // ============================================================
 document.addEventListener('DOMContentLoaded', async () => {
   applyTheme(localStorage.getItem('kmk_theme') || 'light');
-
-  const token = localStorage.getItem('kmk_token');
-  if (token) {
-    try {
-      const { user } = await api.get('/auth/me');
-      App.user = user;
-      await loadParams();
-      showApp();
-    } catch {
-      logout();
-    }
-  } else {
+  try {
+    const { user } = await api.get('/auth/me');
+    App.user = user;
+    await loadParams();
+    showApp();
+  } catch {
     showAuth();
   }
 });
@@ -56,20 +50,20 @@ async function handleLogin(e) {
   const errEl = document.getElementById('login-error');
   btn.disabled = true;
   btn.innerHTML = '<span class="spinner-border spinner-border-sm"></span> Connexion...';
+  errEl.style.display = 'none';
   try {
-    const { token, user } = await api.post('/auth/login', {
+    const { user } = await api.post('/auth/login', {
       email: document.getElementById('login-email').value,
       password: document.getElementById('login-password').value,
     });
-    localStorage.setItem('kmk_token', token);
     App.user = user;
     await loadParams();
     showApp();
-    errEl.textContent = '';
   } catch (err) {
     errEl.textContent = err.message;
+    errEl.style.display = 'flex';
     btn.disabled = false;
-    btn.textContent = 'Se connecter';
+    btn.innerHTML = '<i class="fas fa-sign-in-alt"></i> Se connecter';
   }
 }
 
@@ -91,8 +85,8 @@ function showLoginForm() {
   document.getElementById('login-form').style.display = 'block';
 }
 
-function logout() {
-  localStorage.removeItem('kmk_token');
+async function logout() {
+  await api.post('/auth/logout', {}).catch(() => {});
   App.user = null;
   document.getElementById('app').classList.remove('active');
   document.getElementById('auth-screen').style.display = 'flex';
@@ -106,11 +100,15 @@ function showAuth() {
   document.getElementById('app').classList.remove('active');
 }
 
+let _notifInterval;
+
 async function showApp() {
   document.getElementById('auth-screen').style.display = 'none';
   document.getElementById('app').classList.add('active');
   renderSidebar();
   await loadNotifications();
+  clearInterval(_notifInterval);
+  _notifInterval = setInterval(loadNotifications, 60000);
   navigateTo('dashboard');
 }
 
@@ -174,6 +172,7 @@ function navigateTo(page) {
     dashboard:   renderDashboard,
     clients:     renderClients,
     prestations: renderPrestations,
+    devis:       renderDevis,
     factures:    renderFactures,
     depenses:    renderDepenses,
     recettes:    renderRecettes,
@@ -195,6 +194,7 @@ function getPageTitle(page) {
     dashboard:   'Tableau de bord',
     clients:     'Gestion des Clients',
     prestations: 'Catalogue des Prestations',
+    devis:       'Devis & Proformas',
     factures:    'Gestion des Factures',
     depenses:    'Gestion des Dépenses',
     recettes:    'Gestion des Recettes',
@@ -481,21 +481,32 @@ async function renderFactures(container) {
           <table>
             <thead><tr><th>N° Facture</th><th>Client</th><th>Date</th><th>Total</th><th>Statut</th><th>Actions</th></tr></thead>
             <tbody>
-              ${data.map(f => `
+              ${data.map(f => {
+                const reste = f.total - (f.montantPaye || 0);
+                const pct = f.total > 0 ? Math.round((f.montantPaye || 0) / f.total * 100) : 0;
+                return `
                 <tr>
                   <td class="fw-bold">${f.numero}</td>
                   <td>${f.client?.nom || '-'}</td>
                   <td>${formatDate(f.createdAt)}</td>
-                  <td class="fw-bold text-primary">${formatMoney(f.total, App.params.devise)}</td>
+                  <td>
+                    <div class="fw-bold text-primary">${formatMoney(f.total, App.params.devise)}</div>
+                    ${f.montantPaye > 0 && f.statut !== 'payee' ? `
+                      <div style="font-size:.72rem;color:var(--success)">Payé : ${formatMoney(f.montantPaye, App.params.devise)}</div>
+                      <div style="height:4px;background:var(--border-color);border-radius:2px;margin-top:3px">
+                        <div style="height:100%;width:${pct}%;background:var(--success);border-radius:2px"></div>
+                      </div>` : ''}
+                  </td>
                   <td>${statusBadge(f.statut)}</td>
                   <td>
                     <div class="d-flex gap-2">
-                      <a href="${API_BASE.replace('/api','')}/api/factures/${f._id}/pdf?token=${api.getToken()}" target="_blank" class="btn btn-sm btn-success" title="PDF"><i class="fas fa-file-pdf"></i></a>
-                      ${f.statut !== 'payee' && f.statut !== 'annulee' ? `<button class="btn btn-sm btn-warning" onclick="marquerPayee('${f._id}')"><i class="fas fa-check"></i> Payée</button>` : ''}
+                      <a href="${API_BASE.replace('/api','')}/api/factures/${f._id}/pdf" target="_blank" class="btn btn-sm btn-success" title="PDF"><i class="fas fa-file-pdf"></i></a>
+                      ${f.statut !== 'payee' && f.statut !== 'annulee' ? `<button class="btn btn-sm btn-warning" onclick="openPaiementModal('${f._id}','${f.numero}',${f.total},${f.montantPaye || 0})" title="Enregistrer un paiement"><i class="fas fa-money-bill-wave"></i></button>` : ''}
                       ${f.statut !== 'payee' ? `<button class="btn btn-sm btn-danger" onclick="deleteFacture('${f._id}','${f.numero}')"><i class="fas fa-trash"></i></button>` : ''}
                     </div>
                   </td>
-                </tr>`).join('') || '<tr><td colspan="6"><div class="empty-state"><i class="fas fa-file-invoice"></i><p>Aucune facture</p></div></td></tr>'}
+                </tr>`;
+              }).join('') || '<tr><td colspan="6"><div class="empty-state"><i class="fas fa-file-invoice"></i><p>Aucune facture</p></div></td></tr>'}
             </tbody>
           </table>
         </div>
@@ -510,10 +521,87 @@ async function renderFactures(container) {
   await load();
 }
 
-window.marquerPayee = async (id) => {
+window.openPaiementModal = async (factureId, numero, total, montantPaye) => {
+  const { data: facture } = await api.get(`/factures/${factureId}`);
+  const paiements = facture.paiements || [];
+  const devise = App.params.devise;
+  const reste = total - montantPaye;
+  const pct = total > 0 ? Math.round(montantPaye / total * 100) : 0;
+  const modeLabels = { especes: 'Espèces', virement: 'Virement', mobile_money: 'Mobile Money', cheque: 'Chèque' };
+
+  const historiqueHTML = paiements.length ? `
+    <div style="margin-bottom:1rem">
+      <strong style="font-size:.85rem">Paiements enregistrés</strong>
+      <table style="width:100%;font-size:.8rem;margin-top:.5rem;border-collapse:collapse">
+        <thead><tr style="background:var(--body-bg)"><th style="padding:.3rem .5rem;text-align:left">Date</th><th>Montant</th><th>Mode</th><th>Note</th><th></th></tr></thead>
+        <tbody>
+          ${paiements.map(p => `
+            <tr style="border-top:1px solid var(--border-color)">
+              <td style="padding:.35rem .5rem">${formatDate(p.date)}</td>
+              <td class="fw-bold" style="color:var(--success)">${formatMoney(p.montant, devise)}</td>
+              <td>${modeLabels[p.modePaiement] || p.modePaiement}</td>
+              <td style="color:var(--text-muted)">${p.note || '-'}</td>
+              <td><button class="btn btn-sm btn-danger" style="padding:.15rem .4rem;font-size:.7rem" onclick="deletePaiementFacture('${factureId}','${p._id}')"><i class="fas fa-times"></i></button></td>
+            </tr>`).join('')}
+        </tbody>
+      </table>
+    </div>` : '';
+
+  openModal(`Paiement — ${numero}`, `
+    <div style="background:var(--body-bg);border-radius:8px;padding:.75rem 1rem;margin-bottom:1rem">
+      <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:.5rem;text-align:center;margin-bottom:.5rem">
+        <div><div style="font-size:.7rem;color:var(--text-muted)">Total facture</div><div style="font-weight:700;color:var(--primary)">${formatMoney(total, devise)}</div></div>
+        <div><div style="font-size:.7rem;color:var(--text-muted)">Déjà payé</div><div style="font-weight:700;color:var(--success)">${formatMoney(montantPaye, devise)}</div></div>
+        <div><div style="font-size:.7rem;color:var(--text-muted)">Reste à payer</div><div style="font-weight:700;color:var(--danger)">${formatMoney(reste, devise)}</div></div>
+      </div>
+      <div style="height:6px;background:var(--border-color);border-radius:3px;overflow:hidden">
+        <div style="height:100%;width:${pct}%;background:var(--success);border-radius:3px"></div>
+      </div>
+    </div>
+    ${historiqueHTML}
+    <hr>
+    <strong style="font-size:.85rem">Enregistrer un paiement</strong>
+    <div style="margin-top:.75rem">
+      <div class="form-group"><label class="form-label">Montant *</label>
+        <input class="form-control" id="p-montant" type="number" min="1" max="${reste}" placeholder="Montant reçu">
+      </div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:1rem">
+        <div class="form-group"><label class="form-label">Date *</label>
+          <input class="form-control" id="p-date" type="date" value="${new Date().toISOString().slice(0,10)}">
+        </div>
+        <div class="form-group"><label class="form-label">Mode de paiement</label>
+          <select class="form-select" id="p-mode">
+            <option value="especes">Espèces</option>
+            <option value="virement">Virement</option>
+            <option value="mobile_money">Mobile Money</option>
+            <option value="cheque">Chèque</option>
+          </select>
+        </div>
+      </div>
+      <div class="form-group"><label class="form-label">Note</label>
+        <input class="form-control" id="p-note" placeholder="Optionnel">
+      </div>
+    </div>
+  `, async () => {
+    const montant = +document.getElementById('p-montant').value;
+    if (!montant || montant <= 0) { toast('Montant invalide', 'error'); return false; }
+    await api.post(`/factures/${factureId}/paiements`, {
+      montant,
+      date: document.getElementById('p-date').value,
+      modePaiement: document.getElementById('p-mode').value,
+      note: document.getElementById('p-note').value,
+    });
+    toast('Paiement enregistré', 'success');
+    navigateTo('factures');
+  }, 'lg');
+};
+
+window.deletePaiementFacture = async (factureId, paiementId) => {
+  if (!confirm('Supprimer ce paiement ?')) return;
   try {
-    await api.put(`/factures/${id}/statut`, { statut: 'payee' });
-    toast('Facture marquée payée', 'success');
+    await api.delete(`/factures/${factureId}/paiements/${paiementId}`);
+    toast('Paiement supprimé', 'success');
+    closeModal();
     navigateTo('factures');
   } catch (e) { toast(e.message, 'error'); }
 };
@@ -608,6 +696,183 @@ window.calcFactureTotal = () => {
   const total = apresRemise + (apresRemise * tva / 100);
   const el = document.getElementById('facture-total-display');
   if (el) el.textContent = `Total : ${formatMoney(total, App.params.devise)}`;
+};
+
+// ============================================================
+// DEVIS / PROFORMA
+// ============================================================
+async function renderDevis(container) {
+  let page = 1, statut = '';
+
+  async function load() {
+    const qs = `?page=${page}&limit=15${statut ? '&statut=' + statut : ''}`;
+    const { data, total, pages } = await api.get('/devis' + qs);
+    const d = App.params.devise;
+
+    container.innerHTML = `
+      <div class="page-header">
+        <h1>Devis / Proformas <span style="font-size:.9rem;font-weight:400;color:var(--text-muted)">(${total})</span></h1>
+        <button class="btn btn-primary" onclick="openDevisModal()"><i class="fas fa-plus"></i> Nouveau Devis</button>
+      </div>
+      <div class="card">
+        <div class="card-header">
+          <select class="form-select" style="width:180px" id="devis-statut">
+            <option value="">Tous les statuts</option>
+            <option value="brouillon" ${statut==='brouillon'?'selected':''}>Brouillon</option>
+            <option value="envoye" ${statut==='envoye'?'selected':''}>Envoyé</option>
+            <option value="accepte" ${statut==='accepte'?'selected':''}>Accepté</option>
+            <option value="refuse" ${statut==='refuse'?'selected':''}>Refusé</option>
+            <option value="converti" ${statut==='converti'?'selected':''}>Converti</option>
+          </select>
+        </div>
+        <div class="table-responsive">
+          <table>
+            <thead><tr><th>N° Devis</th><th>Client</th><th>Date</th><th>Validité</th><th>Total</th><th>Statut</th><th>Actions</th></tr></thead>
+            <tbody>
+              ${data.map(dv => {
+                const dateValidite = new Date(dv.createdAt);
+                dateValidite.setDate(dateValidite.getDate() + (dv.validiteJours || 30));
+                const expire = dateValidite < new Date() && !['converti','refuse'].includes(dv.statut);
+                return `
+                <tr>
+                  <td class="fw-bold">${dv.numero}</td>
+                  <td>${dv.client?.nom || '-'}</td>
+                  <td>${formatDate(dv.createdAt)}</td>
+                  <td style="color:${expire ? 'var(--danger)' : 'inherit'}">${formatDate(dateValidite)}${expire ? ' <span class="badge badge-danger">Expiré</span>' : ''}</td>
+                  <td class="fw-bold text-primary">${formatMoney(dv.total, d)}</td>
+                  <td>${statusBadge(dv.statut)}</td>
+                  <td>
+                    <div class="d-flex gap-2 flex-wrap">
+                      <a href="${API_BASE.replace('/api','')}/api/devis/${dv._id}/pdf" target="_blank" class="btn btn-sm btn-outline-secondary" title="PDF"><i class="fas fa-file-pdf"></i></a>
+                      ${dv.statut === 'brouillon' ? `<button class="btn btn-sm btn-primary" onclick="updateDevisStatut('${dv._id}','envoye')" title="Marquer envoyé"><i class="fas fa-paper-plane"></i></button>` : ''}
+                      ${dv.statut === 'envoye' ? `
+                        <button class="btn btn-sm btn-success" onclick="updateDevisStatut('${dv._id}','accepte')" title="Accepté"><i class="fas fa-thumbs-up"></i></button>
+                        <button class="btn btn-sm btn-danger" onclick="updateDevisStatut('${dv._id}','refuse')" title="Refusé"><i class="fas fa-thumbs-down"></i></button>` : ''}
+                      ${['envoye','accepte'].includes(dv.statut) ? `<button class="btn btn-sm btn-warning" onclick="convertDevisEnFacture('${dv._id}','${dv.numero}')" title="Convertir en facture"><i class="fas fa-file-invoice"></i></button>` : ''}
+                      ${dv.statut === 'converti' ? `<span style="font-size:.75rem;color:var(--text-muted)"><i class="fas fa-check-circle text-success"></i> Facturé</span>` : ''}
+                      ${['brouillon','refuse'].includes(dv.statut) ? `<button class="btn btn-sm btn-danger" onclick="deleteDevis('${dv._id}','${dv.numero}')"><i class="fas fa-trash"></i></button>` : ''}
+                    </div>
+                  </td>
+                </tr>`;
+              }).join('') || '<tr><td colspan="7"><div class="empty-state"><i class="fas fa-file-alt"></i><p>Aucun devis</p></div></td></tr>'}
+            </tbody>
+          </table>
+        </div>
+        <div class="card-body" style="display:flex;justify-content:flex-end">
+          <div id="devis-pagination" class="pagination"></div>
+        </div>
+      </div>`;
+
+    renderPagination('devis-pagination', page, pages, p => { page = p; load(); });
+    document.getElementById('devis-statut').addEventListener('change', e => { statut = e.target.value; page = 1; load(); });
+  }
+  await load();
+}
+
+window.openDevisModal = async () => {
+  const [clientsRes, prestationsRes] = await Promise.all([api.get('/clients'), api.get('/prestations')]);
+  const clients = clientsRes.data;
+  const clientOpts = clients.map(c => `<option value="${c._id}">${c.nom}</option>`).join('');
+  const prestOpts = prestationsRes.data.map(p => `<option value="${p._id}" data-prix="${p.prixUnitaire}">${p.nom} — ${formatMoney(p.prixUnitaire, App.params.devise)}</option>`).join('');
+
+  openModal('Nouveau Devis / Proforma', `
+    <div class="form-group"><label class="form-label">Client *</label>
+      <select class="form-select" id="dv-client"><option value="">— Choisir client —</option>${clientOpts}</select>
+    </div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:1rem">
+      <div class="form-group"><label class="form-label">Remise (%)</label><input class="form-control" id="dv-remise" type="number" value="0" min="0" max="100" oninput="calcDevisTotal()"></div>
+      <div class="form-group"><label class="form-label">TVA (%)</label><input class="form-control" id="dv-tva" type="number" value="0" min="0" oninput="calcDevisTotal()"></div>
+    </div>
+    <div class="form-group"><label class="form-label">Validité (jours)</label>
+      <input class="form-control" id="dv-validite" type="number" value="30" min="1">
+    </div>
+    <hr>
+    <div class="d-flex justify-content-between align-items-center mb-3">
+      <strong>Lignes du devis</strong>
+      <button class="btn btn-sm btn-outline-primary" onclick="addLigneDevis()"><i class="fas fa-plus"></i> Ajouter</button>
+    </div>
+    <div id="devis-lignes"></div>
+    <div class="form-group"><label class="form-label">Notes</label><textarea class="form-control" id="dv-notes" rows="2"></textarea></div>
+    <div class="card" style="padding:1rem;text-align:right">
+      <div id="devis-total-display" style="font-size:1.2rem;font-weight:800;color:#198754">Total : 0 ${App.params.devise}</div>
+    </div>
+  `, async () => {
+    const ligneEls = document.querySelectorAll('.devis-ligne');
+    const lignes = [...ligneEls].map(el => ({
+      designation: el.querySelector('.dv-designation').value,
+      quantite: +el.querySelector('.dv-qte').value,
+      prixUnitaire: +el.querySelector('.dv-prix').value,
+    })).filter(l => l.designation && l.quantite > 0 && l.prixUnitaire > 0);
+
+    const clientId = document.getElementById('dv-client').value;
+    if (!clientId) { toast('Sélectionner un client', 'error'); return false; }
+    if (!lignes.length) { toast('Ajouter au moins une ligne', 'error'); return false; }
+
+    await api.post('/devis', {
+      client: clientId,
+      lignes,
+      remise: +document.getElementById('dv-remise').value,
+      tva: +document.getElementById('dv-tva').value,
+      validiteJours: +document.getElementById('dv-validite').value || 30,
+      notes: document.getElementById('dv-notes').value,
+    });
+    toast('Devis créé', 'success');
+    navigateTo('devis');
+  }, 'lg');
+
+  window._prestOptionsDevis = prestOpts;
+  addLigneDevis();
+};
+
+window.addLigneDevis = () => {
+  const container = document.getElementById('devis-lignes');
+  const div = document.createElement('div');
+  div.className = 'devis-ligne';
+  div.style.cssText = 'display:grid;grid-template-columns:2fr 1fr 1fr auto;gap:.5rem;margin-bottom:.5rem;align-items:end';
+  div.innerHTML = `
+    <div><label class="form-label" style="font-size:.75rem">Désignation</label><input class="form-control dv-designation" placeholder="Description du service" oninput="calcDevisTotal()"></div>
+    <div><label class="form-label" style="font-size:.75rem">Qté</label><input class="form-control dv-qte" type="number" value="1" min="1" oninput="calcDevisTotal()"></div>
+    <div><label class="form-label" style="font-size:.75rem">Prix U.</label><input class="form-control dv-prix" type="number" value="0" min="0" oninput="calcDevisTotal()"></div>
+    <button class="btn btn-sm btn-danger" style="margin-top:1.5rem" onclick="this.closest('.devis-ligne').remove();calcDevisTotal()"><i class="fas fa-times"></i></button>
+  `;
+  container.appendChild(div);
+};
+
+window.calcDevisTotal = () => {
+  let sousTotal = 0;
+  document.querySelectorAll('.devis-ligne').forEach(l => {
+    sousTotal += (+l.querySelector('.dv-qte').value || 0) * (+l.querySelector('.dv-prix').value || 0);
+  });
+  const remise = +document.getElementById('dv-remise')?.value || 0;
+  const tva = +document.getElementById('dv-tva')?.value || 0;
+  const apresRemise = sousTotal - (sousTotal * remise / 100);
+  const total = apresRemise + (apresRemise * tva / 100);
+  const el = document.getElementById('devis-total-display');
+  if (el) el.textContent = `Total : ${formatMoney(total, App.params.devise)}`;
+};
+
+window.updateDevisStatut = async (id, statut) => {
+  const labels = { envoye: 'marqué envoyé', accepte: 'accepté', refuse: 'refusé' };
+  try {
+    await api.put(`/devis/${id}/statut`, { statut });
+    toast(`Devis ${labels[statut] || statut}`, 'success');
+    navigateTo('devis');
+  } catch (e) { toast(e.message, 'error'); }
+};
+
+window.convertDevisEnFacture = async (id, numero) => {
+  if (!confirm(`Convertir le devis ${numero} en facture ?`)) return;
+  try {
+    const { message, data } = await api.post(`/devis/${id}/convertir`, {});
+    toast(message || 'Facture créée', 'success');
+    navigateTo('factures');
+  } catch (e) { toast(e.message, 'error'); }
+};
+
+window.deleteDevis = async (id, numero) => {
+  if (!confirm(`Supprimer le devis ${numero} ?`)) return;
+  try { await api.delete(`/devis/${id}`); toast('Devis supprimé'); navigateTo('devis'); }
+  catch (e) { toast(e.message, 'error'); }
 };
 
 // ============================================================
@@ -923,8 +1188,8 @@ async function renderRapports(container) {
       <div class="page-header">
         <h1>Rapports & Statistiques</h1>
         <div class="d-flex gap-2">
-          <a href="${API_BASE.replace('/api','')}/api/rapports/pdf?type=${type}&token=${api.getToken()}" target="_blank" class="btn btn-danger"><i class="fas fa-file-pdf"></i> PDF</a>
-          <a href="${API_BASE.replace('/api','')}/api/rapports/excel?type=${type}&token=${api.getToken()}" class="btn btn-success"><i class="fas fa-file-excel"></i> Excel</a>
+          <a href="${API_BASE.replace('/api','')}/api/rapports/pdf?type=${type}" target="_blank" class="btn btn-danger"><i class="fas fa-file-pdf"></i> PDF</a>
+          <a href="${API_BASE.replace('/api','')}/api/rapports/excel?type=${type}" class="btn btn-success"><i class="fas fa-file-excel"></i> Excel</a>
         </div>
       </div>
       <div class="d-flex gap-2 mb-3 flex-wrap">

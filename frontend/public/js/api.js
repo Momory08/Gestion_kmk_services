@@ -3,17 +3,12 @@ const API_BASE = window.location.hostname === 'localhost'
   : '/api';
 
 const api = {
-  getToken: () => localStorage.getItem('kmk_token'),
-
-  headers() {
-    const h = { 'Content-Type': 'application/json' };
-    const t = this.getToken();
-    if (t) h['Authorization'] = `Bearer ${t}`;
-    return h;
-  },
-
   async request(method, path, data = null) {
-    const opts = { method, headers: this.headers() };
+    const opts = {
+      method,
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
+    };
     if (data) opts.body = JSON.stringify(data);
     const resp = await fetch(`${API_BASE}${path}`, opts);
     const json = await resp.json();

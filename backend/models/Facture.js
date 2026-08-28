@@ -8,6 +8,13 @@ const ligneFactureSchema = new mongoose.Schema({
   total: { type: Number, required: true },
 });
 
+const paiementSchema = new mongoose.Schema({
+  montant: { type: Number, required: true, min: 0 },
+  date: { type: Date, default: Date.now },
+  modePaiement: { type: String, enum: ['especes', 'virement', 'mobile_money', 'cheque'], default: 'especes' },
+  note: { type: String },
+}, { _id: true });
+
 const factureSchema = new mongoose.Schema({
   numero: { type: String, unique: true },
   client: { type: mongoose.Schema.Types.ObjectId, ref: 'Client', required: true },
@@ -19,14 +26,17 @@ const factureSchema = new mongoose.Schema({
   statut: { type: String, enum: ['brouillon', 'envoyee', 'payee', 'annulee'], default: 'brouillon' },
   dateEcheance: { type: Date },
   notes: { type: String },
+  paiements: { type: [paiementSchema], default: [] },
+  montantPaye: { type: Number, default: 0 },
   creePar: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
 }, { timestamps: true });
 
 factureSchema.pre('save', async function(next) {
   if (!this.numero) {
-    const count = await mongoose.model('Facture').countDocuments();
+    const Counter = require('./Counter');
+    const seq = await Counter.nextSeq('facture');
     const year = new Date().getFullYear();
-    this.numero = `KMK-${year}-${String(count + 1).padStart(4, '0')}`;
+    this.numero = `KMK-${year}-${String(seq).padStart(4, '0')}`;
   }
   next();
 });

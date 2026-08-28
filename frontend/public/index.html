@@ -87,6 +87,10 @@
       <a class="nav-item" data-page="prestations" onclick="navigateTo('prestations')">
         <i class="fas fa-concierge-bell"></i> Prestations
       </a>
+      <a class="nav-item" data-page="devis" onclick="navigateTo('devis')">
+        <i class="fas fa-file-alt"></i> Devis / Proforma
+        <span class="badge-nav" id="notif-badge-devis" style="display:none"></span>
+      </a>
       <a class="nav-item" data-page="factures" onclick="navigateTo('factures')">
         <i class="fas fa-file-invoice"></i> Factures
         <span class="badge-nav" id="notif-badge-factures" style="display:none"></span>
@@ -202,32 +206,6 @@
 <script src="js/utils.js"></script>
 <script src="js/app.js"></script>
 <script>
-  // Fix login error display
-  const loginErr = document.getElementById('login-error');
-  const origHandleLogin = handleLogin;
-  window.handleLogin = async function(e) {
-    loginErr.style.display = 'none';
-    loginErr.textContent = '';
-    const origPost = api.post.bind(api);
-    try {
-      await origHandleLogin(e);
-    } catch {}
-  };
-
-  // Fix auth error display
-  document.addEventListener('DOMContentLoaded', () => {
-    const form = document.getElementById('login-form');
-    if (form) {
-      form.addEventListener('submit', async function(e) {
-        const errEl = document.getElementById('login-error');
-        // Show error properly
-        if (errEl && errEl.textContent) {
-          errEl.style.display = 'flex';
-        }
-      }, true);
-    }
-  });
-
   function togglePwdVisibility() {
     const input = document.getElementById('login-password');
     const icon = document.getElementById('pwd-eye');
@@ -239,54 +217,6 @@
       icon.className = 'fas fa-eye';
     }
   }
-
-  // Fix login error visibility
-  const _origHandleLogin2 = window.handleLogin;
-  window.handleLogin = async function(e) {
-    e.preventDefault();
-    const errEl = document.getElementById('login-error');
-    const btn = e.target.querySelector('button[type=submit]');
-    btn.disabled = true;
-    btn.innerHTML = '<span class="spinner-border spinner-border-sm me-2"></span>Connexion...';
-    errEl.style.display = 'none';
-    try {
-      const { token, user } = await api.post('/auth/login', {
-        email: document.getElementById('login-email').value,
-        password: document.getElementById('login-password').value,
-      });
-      localStorage.setItem('kmk_token', token);
-      App.user = user;
-      await loadParams();
-      showApp();
-    } catch (err) {
-      errEl.textContent = err.message;
-      errEl.style.display = 'flex';
-      btn.disabled = false;
-      btn.innerHTML = '<i class="fas fa-sign-in-alt"></i> Se connecter';
-    }
-  };
-
-  // Update notification dot when alerts exist
-  async function checkNotifications() {
-    try {
-      const stocks = await api.get('/stocks?alerteOnly=true');
-      const dot = document.getElementById('notif-dot');
-      const badgeStock = document.getElementById('notif-badge-stock');
-      if (stocks.alertes > 0) {
-        if (dot) dot.style.display = 'block';
-        if (badgeStock) { badgeStock.style.display = 'inline'; badgeStock.textContent = stocks.alertes; }
-      }
-    } catch {}
-  }
-
-  // Poll notifications every 60 seconds
-  let notifInterval;
-  document.addEventListener('DOMContentLoaded', () => {
-    const token = localStorage.getItem('kmk_token');
-    if (token) {
-      notifInterval = setInterval(checkNotifications, 60000);
-    }
-  });
 </script>
 </body>
 </html>
