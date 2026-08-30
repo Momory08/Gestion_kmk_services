@@ -9,10 +9,20 @@ const { eq } = require('drizzle-orm');
 const { db, schema, client } = require('../db');
 const { hashPassword } = require('../db/helpers');
 
-const { services, users, prestations, parametres } = schema;
+const { services, users, prestations, parametres, matieres } = schema;
 
 const MODULES_COMPLET = ['dashboard', 'clients', 'prestations', 'devis', 'factures', 'recettes', 'depenses', 'rapports', 'employes', 'stocks'];
 const MODULES_CENTRE = ['dashboard', 'clients', 'factures', 'recettes', 'depenses', 'rapports'];
+const MODULES_FORMATION = [...MODULES_CENTRE, 'apprenants'];
+
+const matieresInitiales = [
+  { nom: 'Word', couleur: '#2b579a' },
+  { nom: 'Excel', couleur: '#217346' },
+  { nom: 'PowerPoint', couleur: '#d24726' },
+  { nom: 'Windows / Maintenance', couleur: '#0078d4' },
+  { nom: 'Internet & Email', couleur: '#f97316' },
+  { nom: 'Comptabilité', couleur: '#6f42c1' },
+];
 
 const centresInitiaux = [
   {
@@ -21,7 +31,7 @@ const centresInitiaux = [
     piedPage: 'Merci pour votre confiance - KMK Prestation Services',
   },
   {
-    prefixe: 'FORM', nom: 'Centre de Formation', modules: MODULES_CENTRE,
+    prefixe: 'FORM', nom: 'Centre de Formation', modules: MODULES_FORMATION,
     nomEntreprise: 'KMK - Centre de Formation Informatique', couleurPrimaire: '#6f42c1',
     piedPage: 'Merci pour votre confiance - Centre de Formation',
   },
@@ -59,6 +69,24 @@ async function seed() {
     }
   }
   const kmk = await db.query.services.findFirst({ where: eq(services.prefixe, 'KMK') });
+  const form = await db.query.services.findFirst({ where: eq(services.prefixe, 'FORM') });
+
+  // 1b. S'assurer que le Centre de Formation a le module "apprenants"
+  if (form && Array.isArray(form.modules) && !form.modules.includes('apprenants')) {
+    await db.update(services)
+      .set({ modules: [...form.modules, 'apprenants'] })
+      .where(eq(services._id, form._id));
+    console.log('✅ Module "apprenants" activé pour le Centre de Formation');
+  }
+
+  // 1c. Matières de départ pour le Centre de Formation
+  if (form) {
+    const existeMatiere = await db.query.matieres.findFirst({ where: eq(matieres.serviceId, form._id) });
+    if (!existeMatiere) {
+      await db.insert(matieres).values(matieresInitiales.map(m => ({ ...m, serviceId: form._id })));
+      console.log(`✅ ${matieresInitiales.length} matières créées pour le Centre de Formation`);
+    }
+  }
 
   // 2. Admin (global : serviceId = null)
   const admin = await db.query.users.findFirst({ where: eq(users.email, 'admin@kmk.com') });

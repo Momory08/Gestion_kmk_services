@@ -1,7 +1,7 @@
 const { sql, eq, and, gte, lt, count } = require('drizzle-orm');
 const { db, schema } = require('../db');
 
-const { clients, factures, recettes, depenses, services } = schema;
+const { clients, factures, recettes, depenses, services, apprenants, seances } = schema;
 
 const scoped = (col, serviceId) => (serviceId ? eq(col, serviceId) : undefined);
 
@@ -80,6 +80,29 @@ exports.getDashboard = async (req, res) => {
       statsParMois,
       consolide: !sid,
     };
+
+    // Module Formation : compteurs apprenants / séances de la semaine (si centre ciblé)
+    if (sid) {
+      const svc = await db.query.services.findFirst({ where: eq(services._id, sid) });
+      const modules = Array.isArray(svc?.modules) ? svc.modules : [];
+      if (modules.includes('apprenants')) {
+        const debutSemaine = new Date(now);
+        debutSemaine.setDate(now.getDate() - ((now.getDay() || 7) - 1));
+        debutSemaine.setHours(0, 0, 0, 0);
+        const finSemaine = new Date(debutSemaine.getTime() + 7 * 24 * 60 * 60 * 1000);
+        const [[{ value: apprenantsActifs }], [{ value: seancesSemaine }]] = await Promise.all([
+          db.select({ value: count() }).from(apprenants).where(and(
+            eq(apprenants.serviceId, sid), eq(apprenants.actif, true),
+            sql`${apprenants.statut} NOT IN ('termine','abandonne')`,
+          )),
+          db.select({ value: count() }).from(seances).where(and(
+            eq(seances.serviceId, sid), gte(seances.date, debutSemaine), lt(seances.date, finSemaine),
+          )),
+        ]);
+        data.apprenantsActifs = apprenantsActifs;
+        data.seancesSemaine = seancesSemaine;
+      }
+    }
 
     // Vue admin consolidée : ventilation par centre
     if (!sid) {

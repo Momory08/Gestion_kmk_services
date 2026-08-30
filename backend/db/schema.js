@@ -21,8 +21,12 @@ const CATEGORIES_STOCK = ['ordinateurs', 'claviers', 'souris', 'disques_durs', '
 const STATUTS_FACTURE = ['brouillon', 'envoyee', 'payee', 'annulee'];
 const STATUTS_DEVIS = ['brouillon', 'envoye', 'accepte', 'refuse', 'converti'];
 const TYPES_MOUVEMENT = ['entree', 'sortie'];
+const STATUTS_APPRENANT = ['inscrit', 'en_cours', 'termine', 'abandonne'];
+const NIVEAUX_APPRENANT = ['debutant', 'intermediaire', 'avance'];
+const STATUTS_PRESENCE = ['present', 'absent', 'retard', 'excuse'];
 // Modules activables par centre (contrôle d'accès + affichage du menu)
-const MODULES = ['dashboard', 'clients', 'prestations', 'devis', 'factures', 'recettes', 'depenses', 'rapports', 'employes', 'stocks'];
+// 'apprenants' débloque les 3 écrans Formation (apprenants + emploi du temps + présences)
+const MODULES = ['dashboard', 'clients', 'prestations', 'devis', 'factures', 'recettes', 'depenses', 'rapports', 'employes', 'stocks', 'apprenants'];
 
 const enumCheck = (col, values) => check(`${col}_check`, sql.raw(`"${col}" IN (${values.map(v => `'${v}'`).join(', ')})`));
 
@@ -273,6 +277,60 @@ const devisLignes = sqliteTable('devis_lignes', {
   total: real('total').notNull(),
 });
 
+// ===== Module FORMATION (apprenants, emploi du temps, présences) =====
+
+// matieres : catégories de logiciel enseignées, gérées par le centre
+const matieres = sqliteTable('matieres', {
+  _id: pk(),
+  serviceId: serviceRef(),
+  nom: text('nom').notNull(),
+  couleur: text('couleur').notNull().default('#6f42c1'),
+  actif: bool('actif', true),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+});
+
+// apprenants : un apprenant suit une seule matière à la fois
+const apprenants = sqliteTable('apprenants', {
+  _id: pk(),
+  serviceId: serviceRef(),
+  nom: text('nom').notNull(),
+  telephone: text('telephone'),
+  email: text('email'),
+  matiereId: text('matiere_id').references(() => matieres._id),
+  statut: text('statut').notNull().default('en_cours'),
+  niveau: text('niveau'),
+  dateInscription: integer('date_inscription', { mode: 'timestamp_ms' }).$defaultFn(() => new Date()),
+  dateFinPrevue: integer('date_fin_prevue', { mode: 'timestamp_ms' }),
+  notes: text('notes'),
+  actif: bool('actif', true),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+}, (t) => [enumCheck('statut', STATUTS_APPRENANT), enumCheck('niveau', NIVEAUX_APPRENANT)]);
+
+// creneaux : emploi du temps hebdomadaire récurrent (jour 1=lundi .. 7=dimanche)
+const creneaux = sqliteTable('creneaux', {
+  _id: pk(),
+  apprenantId: text('apprenant_id').notNull().references(() => apprenants._id, { onDelete: 'cascade' }),
+  jour: integer('jour').notNull(),
+  heureDebut: text('heure_debut').notNull(),
+  heureFin: text('heure_fin').notNull(),
+});
+
+// seances : séances datées avec pointage de présence
+const seances = sqliteTable('seances', {
+  _id: pk(),
+  serviceId: serviceRef(),
+  apprenantId: text('apprenant_id').notNull().references(() => apprenants._id, { onDelete: 'cascade' }),
+  date: integer('date', { mode: 'timestamp_ms' }).notNull(),
+  heureDebut: text('heure_debut'),
+  heureFin: text('heure_fin'),
+  statutPresence: text('statut_presence'),
+  note: text('note'),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+}, (t) => [enumCheck('statut_presence', STATUTS_PRESENCE)]);
+
 // Relations (équivalent .populate() de Mongoose) -----------------------
 const servicesRelations = relations(services, ({ many }) => ({
   users: many(users),
@@ -284,6 +342,8 @@ const servicesRelations = relations(services, ({ many }) => ({
   stocks: many(stocks),
   factures: many(factures),
   devis: many(devis),
+  matieres: many(matieres),
+  apprenants: many(apprenants),
 }));
 
 const usersRelations = relations(users, ({ one, many }) => ({
@@ -364,16 +424,40 @@ const devisLignesRelations = relations(devisLignes, ({ one }) => ({
   prestation: one(prestations, { fields: [devisLignes.prestationId], references: [prestations._id] }),
 }));
 
+const matieresRelations = relations(matieres, ({ one, many }) => ({
+  service: one(services, { fields: [matieres.serviceId], references: [services._id] }),
+  apprenants: many(apprenants),
+}));
+
+const apprenantsRelations = relations(apprenants, ({ one, many }) => ({
+  service: one(services, { fields: [apprenants.serviceId], references: [services._id] }),
+  matiere: one(matieres, { fields: [apprenants.matiereId], references: [matieres._id] }),
+  creneaux: many(creneaux),
+  seances: many(seances),
+}));
+
+const creneauxRelations = relations(creneaux, ({ one }) => ({
+  apprenant: one(apprenants, { fields: [creneaux.apprenantId], references: [apprenants._id] }),
+}));
+
+const seancesRelations = relations(seances, ({ one }) => ({
+  service: one(services, { fields: [seances.serviceId], references: [services._id] }),
+  apprenant: one(apprenants, { fields: [seances.apprenantId], references: [apprenants._id] }),
+}));
+
 module.exports = {
   services, users, clients, prestations, depenses, recettes, employes, stocks,
   mouvementsStock, journal, counters, parametres,
   factures, factureLignes, facturePaiements, devis, devisLignes,
+  matieres, apprenants, creneaux, seances,
   servicesRelations, usersRelations, clientsRelations, prestationsRelations,
   depensesRelations, recettesRelations, employesRelations, stocksRelations,
   mouvementsStockRelations, journalRelations,
   facturesRelations, factureLignesRelations, facturePaiementsRelations,
   devisRelations, devisLignesRelations,
+  matieresRelations, apprenantsRelations, creneauxRelations, seancesRelations,
   // constantes réutilisables
   ROLES, CATEGORIES_PRESTATION, CATEGORIES_DEPENSE, MODES_PAIEMENT,
   CATEGORIES_STOCK, STATUTS_FACTURE, STATUTS_DEVIS, TYPES_MOUVEMENT, MODULES,
+  STATUTS_APPRENANT, NIVEAUX_APPRENANT, STATUTS_PRESENCE,
 };

@@ -17,6 +17,15 @@ function hasModule(mod) {
   return (App.user.service.modules || []).includes(mod);
 }
 
+// Pages soumises au contrôle de module + la clé de module qui les débloque
+const PAGE_MODULE = {
+  clients: 'clients', prestations: 'prestations', devis: 'devis', factures: 'factures',
+  recettes: 'recettes', depenses: 'depenses', rapports: 'rapports',
+  employes: 'employes', stocks: 'stocks',
+  apprenants: 'apprenants', planning: 'apprenants', presences: 'apprenants',
+};
+const pageAutorisee = (page) => !PAGE_MODULE[page] || hasModule(PAGE_MODULE[page]);
+
 // Un admin (non rattaché à un centre) doit choisir un centre à la création
 function needsServicePicker() {
   return App.user && App.user.role === 'admin' && !App.user.service && !App.currentService;
@@ -211,11 +220,12 @@ function renderSidebar() {
   }
 
   // Gérant : masquer les modules non activés pour son centre
-  const MODULE_PAGES = ['clients', 'prestations', 'devis', 'factures', 'recettes', 'depenses', 'rapports', 'employes', 'stocks'];
-  MODULE_PAGES.forEach(page => {
+  Object.keys(PAGE_MODULE).forEach(page => {
     const el = document.querySelector(`.nav-item[data-page="${page}"]`);
-    if (el) el.style.display = hasModule(page) ? '' : 'none';
+    if (el) el.style.display = pageAutorisee(page) ? '' : 'none';
   });
+  const formTitle = document.getElementById('nav-formation-title');
+  if (formTitle) formTitle.style.display = hasModule('apprenants') ? '' : 'none';
 
   // Sélecteur de centre (admin uniquement)
   const sw = document.getElementById('service-switcher');
@@ -266,11 +276,13 @@ function navigateTo(page) {
     parametres:  renderParametres,
     users:       renderUsers,
     services:    renderServices,
+    apprenants:  renderApprenants,
+    planning:    renderPlanning,
+    presences:   renderPresences,
   };
 
   // Garde-fou : un gérant ne peut pas ouvrir un module non autorisé
-  const MODULE_PAGES = ['clients', 'prestations', 'devis', 'factures', 'recettes', 'depenses', 'rapports', 'employes', 'stocks'];
-  if (MODULE_PAGES.includes(page) && !hasModule(page)) {
+  if (!pageAutorisee(page)) {
     content.innerHTML = '<div class="empty-state"><i class="fas fa-lock"></i><p>Module non disponible pour votre centre</p></div>';
     return;
   }
@@ -304,8 +316,11 @@ function getPageTitle(page) {
     journal:     "Journal d'Activité",
     parametres:  'Paramètres',
     users:       'Gestion des Utilisateurs',
+    apprenants:  'Apprenants',
+    planning:    'Emploi du temps',
+    presences:   'Feuille de présence',
   };
-  return t[page] || page;
+  return t[page] || (typeof pageLabels !== 'undefined' && pageLabels[page]) || page;
 }
 
 // Sidebar toggle
@@ -362,6 +377,8 @@ async function renderDashboard(container) {
         ${statCard('fa-chart-line','Bénéfice du jour',formatMoney(data.beneficeJour,d),data.beneficeJour >= 0 ? '↑' : '↓', data.beneficeJour >= 0 ? '#28a745' : '#dc3545', data.beneficeJour >= 0 ? 'rgba(40,167,69,.12)' : 'rgba(220,53,69,.12)')}
         ${statCard('fa-coins','Recettes du mois',formatMoney(data.recettesMois,d),'','#17a2b8','rgba(23,162,184,.12)')}
         ${statCard('fa-wallet','Bénéfice du mois',formatMoney(data.beneficeMois,d),'', data.beneficeMois >= 0 ? '#28a745' : '#dc3545', data.beneficeMois >= 0 ? 'rgba(40,167,69,.12)' : 'rgba(220,53,69,.12)')}
+        ${data.apprenantsActifs !== undefined ? statCard('fa-user-graduate','Apprenants actifs',data.apprenantsActifs,'','#6f42c1','rgba(111,66,193,.12)') : ''}
+        ${data.seancesSemaine !== undefined ? statCard('fa-clipboard-check','Séances cette semaine',data.seancesSemaine,'','#0dcaf0','rgba(13,202,240,.12)') : ''}
       </div>
 
       <div style="display:grid;grid-template-columns:2fr 1fr;gap:1rem;flex-wrap:wrap">
@@ -1673,6 +1690,362 @@ window.changeUserService = async (id, serviceId) => {
   try { await api.put(`/users/${id}/service`, { serviceId: serviceId || null }); toast('Centre du compte modifié'); }
   catch (e) { toast(e.message, 'error'); navigateTo('users'); }
 };
+
+// ============================================================
+// FORMATION — Apprenants
+// ============================================================
+const _resumeCreneaux = (creneaux = []) =>
+  [...creneaux].sort((a, b) => a.jour - b.jour || a.heureDebut.localeCompare(b.heureDebut))
+    .map(c => `${JOURS_COURT[c.jour]} ${c.heureDebut}–${c.heureFin}`).join(' · ') || '—';
+
+async function renderApprenants(container) {
+  let page = 1, matiere = '', statut = '', search = '';
+  const { data: matieres } = await api.get('/formation/matieres');
+
+  async function load() {
+    const qs = `?page=${page}&limit=15${matiere ? '&matiere=' + matiere : ''}${statut ? '&statut=' + statut : ''}${search ? '&search=' + encodeURIComponent(search) : ''}`;
+    const { data, total, pages } = await api.get('/formation/apprenants' + qs);
+
+    container.innerHTML = `
+      <div class="page-header">
+        <h1>Apprenants <span style="font-size:.9rem;font-weight:400;color:var(--text-muted)">(${total})</span></h1>
+        <div class="d-flex gap-2">
+          <button class="btn btn-outline-primary" onclick="openMatieresModal()"><i class="fas fa-layer-group"></i> Matières</button>
+          <button class="btn btn-primary" onclick="openApprenantModal()"><i class="fas fa-plus"></i> Nouvel apprenant</button>
+        </div>
+      </div>
+      <div class="card">
+        <div class="card-header" style="display:flex;gap:.75rem;flex-wrap:wrap;align-items:center">
+          <select class="form-select" style="width:180px" id="ap-f-matiere">
+            <option value="">Toutes les matières</option>
+            ${matieres.map(m => `<option value="${m._id}" ${matiere === m._id ? 'selected' : ''}>${m.nom}</option>`).join('')}
+          </select>
+          <select class="form-select" style="width:150px" id="ap-f-statut">
+            <option value="">Tous les statuts</option>
+            ${Object.entries(statutApprenantLabels).map(([v, [, l]]) => `<option value="${v}" ${statut === v ? 'selected' : ''}>${l}</option>`).join('')}
+          </select>
+          <div class="search-box"><i class="fas fa-search"></i><input id="ap-f-search" class="form-control" placeholder="Rechercher..." value="${search}"></div>
+        </div>
+        <div class="table-responsive">
+          <table>
+            <thead><tr><th>Nom</th><th>Matière</th><th>Statut</th><th>Créneaux</th><th>Actions</th></tr></thead>
+            <tbody>
+              ${data.length ? data.map(a => `
+                <tr>
+                  <td><strong>${a.nom}</strong>${a.telephone ? `<br><small class="text-muted">${a.telephone}</small>` : ''}</td>
+                  <td>${a.matiere ? `<span class="badge" style="background:${a.matiere.couleur};color:#fff">${a.matiere.nom}</span>` : '<span class="text-muted">—</span>'}</td>
+                  <td>${badgeStatutApprenant(a.statut)}</td>
+                  <td style="font-size:.82rem">${_resumeCreneaux(a.creneaux)}</td>
+                  <td><div class="d-flex gap-2">
+                    <button class="btn btn-sm btn-outline-primary" onclick="openApprenantModal('${a._id}')"><i class="fas fa-edit"></i></button>
+                    <button class="btn btn-sm btn-danger" onclick="deleteApprenant('${a._id}','${a.nom.replace(/'/g, "\\'")}')"><i class="fas fa-trash"></i></button>
+                  </div></td>
+                </tr>`).join('') : '<tr><td colspan="5"><div class="empty-state"><i class="fas fa-user-graduate"></i><p>Aucun apprenant</p></div></td></tr>'}
+            </tbody>
+          </table>
+        </div>
+        <div class="card-body d-flex justify-content-end"><div id="ap-pagination" class="pagination"></div></div>
+      </div>`;
+
+    renderPagination('ap-pagination', page, pages, p => { page = p; load(); });
+    document.getElementById('ap-f-matiere').addEventListener('change', e => { matiere = e.target.value; page = 1; load(); });
+    document.getElementById('ap-f-statut').addEventListener('change', e => { statut = e.target.value; page = 1; load(); });
+    document.getElementById('ap-f-search').addEventListener('input', debounce(e => { search = e.target.value; page = 1; load(); }));
+  }
+  await load();
+}
+
+function badgeStatutApprenant(s) {
+  const [cls, label] = statutApprenantLabels[s] || ['secondary', s];
+  return `<span class="badge badge-${cls}">${label}</span>`;
+}
+
+function creneauRowHTML(c = {}) {
+  return `<div class="creneau-ligne" style="display:grid;grid-template-columns:1.3fr 1fr 1fr auto;gap:.5rem;margin-bottom:.5rem;align-items:end">
+    <div><label class="form-label" style="font-size:.72rem">Jour</label>
+      <select class="form-select cr-jour">${[1,2,3,4,5,6,7].map(j => `<option value="${j}" ${c.jour === j ? 'selected' : ''}>${JOURS[j]}</option>`).join('')}</select></div>
+    <div><label class="form-label" style="font-size:.72rem">Début</label><input type="time" class="form-control cr-debut" value="${c.heureDebut || '08:00'}"></div>
+    <div><label class="form-label" style="font-size:.72rem">Fin</label><input type="time" class="form-control cr-fin" value="${c.heureFin || '10:00'}"></div>
+    <button class="btn btn-sm btn-danger" style="margin-bottom:.1rem" onclick="this.closest('.creneau-ligne').remove()"><i class="fas fa-times"></i></button>
+  </div>`;
+}
+window.addCreneauRow = () => {
+  document.getElementById('ap-creneaux').insertAdjacentHTML('beforeend', creneauRowHTML());
+};
+
+window.openApprenantModal = async (id = null) => {
+  const { data: matieres } = await api.get('/formation/matieres');
+  let a = { creneaux: [] };
+  if (id) { const { data } = await api.get(`/formation/apprenants/${id}`); a = data; }
+
+  const matOpts = `<option value="">— Aucune —</option>` +
+    matieres.map(m => `<option value="${m._id}" ${a.matiereId === m._id ? 'selected' : ''}>${m.nom}</option>`).join('');
+  const statutOpts = Object.entries(statutApprenantLabels)
+    .map(([v, [, l]]) => `<option value="${v}" ${(a.statut || 'en_cours') === v ? 'selected' : ''}>${l}</option>`).join('');
+  const niveauOpts = `<option value="">—</option>` +
+    Object.entries(niveauLabels).map(([v, l]) => `<option value="${v}" ${a.niveau === v ? 'selected' : ''}>${l}</option>`).join('');
+  const dISO = (d) => d ? new Date(d).toISOString().slice(0, 10) : '';
+
+  openModal(id ? 'Modifier l\'apprenant' : 'Nouvel apprenant', `
+    ${id ? '' : serviceFieldHTML('ap-service')}
+    <div style="display:grid;grid-template-columns:2fr 1fr;gap:1rem">
+      <div class="form-group"><label class="form-label">Nom *</label><input class="form-control" id="ap-nom" value="${a.nom || ''}"></div>
+      <div class="form-group"><label class="form-label">Téléphone</label><input class="form-control" id="ap-tel" value="${a.telephone || ''}"></div>
+    </div>
+    <div class="form-group"><label class="form-label">Email</label><input class="form-control" id="ap-email" type="email" value="${a.email || ''}"></div>
+    <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:1rem">
+      <div class="form-group"><label class="form-label">Logiciel / Matière</label><select class="form-select" id="ap-matiere">${matOpts}</select></div>
+      <div class="form-group"><label class="form-label">Statut</label><select class="form-select" id="ap-statut">${statutOpts}</select></div>
+      <div class="form-group"><label class="form-label">Niveau</label><select class="form-select" id="ap-niveau">${niveauOpts}</select></div>
+    </div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:1rem">
+      <div class="form-group"><label class="form-label">Inscription</label><input class="form-control" id="ap-dins" type="date" value="${dISO(a.dateInscription) || new Date().toISOString().slice(0,10)}"></div>
+      <div class="form-group"><label class="form-label">Fin prévue</label><input class="form-control" id="ap-dfin" type="date" value="${dISO(a.dateFinPrevue)}"></div>
+    </div>
+    <hr>
+    <div class="d-flex justify-content-between align-items-center mb-2">
+      <strong>Emploi du temps hebdomadaire</strong>
+      <button class="btn btn-sm btn-outline-primary" onclick="addCreneauRow()"><i class="fas fa-plus"></i> Ajouter un créneau</button>
+    </div>
+    <div id="ap-creneaux">${(a.creneaux || []).map(creneauRowHTML).join('')}</div>
+    <div class="form-group"><label class="form-label">Notes</label><textarea class="form-control" id="ap-notes" rows="2">${a.notes || ''}</textarea></div>
+  `, async () => {
+    const nom = document.getElementById('ap-nom').value.trim();
+    if (!nom) { toast('Nom requis', 'error'); return false; }
+    const horaires = [...document.querySelectorAll('.creneau-ligne')].map(el => ({
+      jour: +el.querySelector('.cr-jour').value,
+      heureDebut: el.querySelector('.cr-debut').value,
+      heureFin: el.querySelector('.cr-fin').value,
+    })).filter(h => h.heureDebut && h.heureFin);
+
+    const body = {
+      nom,
+      telephone: document.getElementById('ap-tel').value.trim(),
+      email: document.getElementById('ap-email').value.trim(),
+      matiereId: document.getElementById('ap-matiere').value || null,
+      statut: document.getElementById('ap-statut').value,
+      niveau: document.getElementById('ap-niveau').value || null,
+      dateInscription: document.getElementById('ap-dins').value || null,
+      dateFinPrevue: document.getElementById('ap-dfin').value || null,
+      notes: document.getElementById('ap-notes').value.trim(),
+      horaires,
+    };
+    if (!id && !fillService(body, 'ap-service')) return false;
+    if (id) await api.put(`/formation/apprenants/${id}`, body);
+    else await api.post('/formation/apprenants', body);
+    toast(id ? 'Apprenant modifié' : 'Apprenant créé', 'success');
+    navigateTo('apprenants');
+  }, 'lg');
+};
+
+window.deleteApprenant = async (id, nom) => {
+  if (!confirm(`Retirer ${nom} de la liste ? (l'historique de présence est conservé)`)) return;
+  try { await api.delete(`/formation/apprenants/${id}`); toast('Apprenant retiré'); navigateTo('apprenants'); }
+  catch (e) { toast(e.message, 'error'); }
+};
+
+window.openMatieresModal = async () => {
+  async function refresh() {
+    const { data } = await api.get('/formation/matieres');
+    document.getElementById('mat-list').innerHTML = data.map(m => `
+      <div style="display:flex;gap:.5rem;align-items:center;margin-bottom:.4rem">
+        <input type="color" value="${m.couleur}" style="width:38px;height:34px;padding:2px" onchange="updateMatiere('${m._id}',{couleur:this.value})">
+        <input class="form-control" value="${m.nom}" onchange="updateMatiere('${m._id}',{nom:this.value})">
+        <button class="btn btn-sm btn-danger" onclick="deleteMatiere('${m._id}','${m.nom.replace(/'/g, "\\'")}')"><i class="fas fa-trash"></i></button>
+      </div>`).join('') || '<p class="text-muted">Aucune matière.</p>';
+  }
+  window.updateMatiere = async (id, patch) => {
+    try { await api.put(`/formation/matieres/${id}`, patch); toast('Matière modifiée'); } catch (e) { toast(e.message, 'error'); }
+  };
+  window.deleteMatiere = async (id, nom) => {
+    if (!confirm(`Supprimer la matière "${nom}" ?`)) return;
+    try { await api.delete(`/formation/matieres/${id}`); toast('Matière supprimée'); refresh(); } catch (e) { toast(e.message, 'error'); }
+  };
+  window.addMatiere = async () => {
+    const nom = document.getElementById('mat-new-nom').value.trim();
+    const couleur = document.getElementById('mat-new-couleur').value;
+    if (!nom) { toast('Nom requis', 'error'); return; }
+    const body = { nom, couleur };
+    if (!fillService(body, 'mat-service')) return;
+    try {
+      await api.post('/formation/matieres', body);
+      document.getElementById('mat-new-nom').value = '';
+      toast('Matière ajoutée'); refresh();
+    } catch (e) { toast(e.message, 'error'); }
+  };
+
+  openModal('Matières (catégories de logiciel)', `
+    ${serviceFieldHTML('mat-service')}
+    <div id="mat-list" style="margin-bottom:1rem"></div>
+    <hr>
+    <div style="display:flex;gap:.5rem;align-items:center">
+      <input type="color" id="mat-new-couleur" value="#6f42c1" style="width:38px;height:34px;padding:2px">
+      <input class="form-control" id="mat-new-nom" placeholder="Nouvelle matière (ex: Photoshop)">
+      <button class="btn btn-primary" onclick="addMatiere()"><i class="fas fa-plus"></i></button>
+    </div>
+  `, async () => { navigateTo('apprenants'); }, '');
+  // pas de bouton "enregistrer" utile : tout est instantané
+  document.querySelector('#modal-save-btn').textContent = 'Fermer';
+  await refresh();
+};
+
+// ============================================================
+// FORMATION — Emploi du temps
+// ============================================================
+async function renderPlanning(container) {
+  let matiere = '';
+  const { data: matieres } = await api.get('/formation/matieres');
+  const JOURS_AFFICHES = [1, 2, 3, 4, 5, 6];
+
+  async function load() {
+    const { data } = await api.get('/formation/planning' + (matiere ? '?matiere=' + matiere : ''));
+    const parJour = {};
+    JOURS_AFFICHES.forEach(j => parJour[j] = []);
+    data.forEach(c => { if (parJour[c.jour]) parJour[c.jour].push(c); });
+
+    container.innerHTML = `
+      <div class="page-header">
+        <h1>Emploi du temps</h1>
+        <select class="form-select" style="width:200px" id="pl-matiere">
+          <option value="">Toutes les matières</option>
+          ${matieres.map(m => `<option value="${m._id}" ${matiere === m._id ? 'selected' : ''}>${m.nom}</option>`).join('')}
+        </select>
+      </div>
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:1rem">
+        ${JOURS_AFFICHES.map(j => `
+          <div class="card">
+            <div class="card-header" style="text-align:center">${JOURS[j]}</div>
+            <div class="card-body" style="display:flex;flex-direction:column;gap:.5rem;min-height:60px">
+              ${parJour[j].length ? parJour[j].map(c => `
+                <div style="border-left:4px solid ${c.matiere ? c.matiere.couleur : '#999'};background:var(--body-bg);border-radius:6px;padding:.4rem .6rem">
+                  <div style="font-weight:700;font-size:.85rem">${c.heureDebut}–${c.heureFin}</div>
+                  <div style="font-size:.85rem">${c.apprenant.nom}</div>
+                  <div style="font-size:.75rem;color:var(--text-muted)">${c.matiere ? c.matiere.nom : '—'}</div>
+                </div>`).join('') : '<div style="color:var(--text-muted);font-size:.8rem;text-align:center">—</div>'}
+            </div>
+          </div>`).join('')}
+      </div>`;
+    document.getElementById('pl-matiere').addEventListener('change', e => { matiere = e.target.value; load(); });
+  }
+  await load();
+}
+
+// ============================================================
+// FORMATION — Présences
+// ============================================================
+async function renderPresences(container) {
+  let date = new Date().toISOString().slice(0, 10);
+  const [{ data: apprenantsAll }, historique] = await Promise.all([
+    api.get('/formation/apprenants?limit=500'),
+    api.get('/formation/seances'),
+  ]);
+
+  async function load() {
+    const { data } = await api.get(`/formation/feuille?date=${date}`);
+    const radios = (apprenantId, courant) => Object.entries(presenceLabels).map(([v, [cls, l]]) =>
+      `<label style="display:inline-flex;align-items:center;gap:.25rem;margin-right:.6rem;font-size:.82rem">
+        <input type="radio" name="pr-${apprenantId}" value="${v}" ${courant === v ? 'checked' : ''}> ${l}
+      </label>`).join('');
+
+    container.innerHTML = `
+      <div class="page-header">
+        <h1>Feuille de présence</h1>
+        <input type="date" class="form-control" style="width:180px" id="pr-date" value="${date}">
+      </div>
+      <div class="card">
+        <div class="card-header d-flex justify-content-between align-items-center">
+          <span>${JOURS[data.jour]} ${formatDate(date)}</span>
+          <button class="btn btn-sm btn-outline-primary" onclick="addPresenceRow()"><i class="fas fa-plus"></i> Apprenant non prévu</button>
+        </div>
+        <div class="table-responsive">
+          <table>
+            <thead><tr><th>Apprenant</th><th>Matière</th><th>Horaire</th><th>Présence</th><th>Note</th></tr></thead>
+            <tbody id="pr-tbody">
+              ${data.attendus.length ? data.attendus.map(a => `
+                <tr data-apprenant="${a.apprenant._id}" data-debut="${a.heureDebut || ''}" data-fin="${a.heureFin || ''}">
+                  <td><strong>${a.apprenant.nom}</strong>${a.prevu ? '' : ' <span class="badge badge-secondary">ajouté</span>'}</td>
+                  <td>${a.matiere ? `<span class="badge" style="background:${a.matiere.couleur};color:#fff">${a.matiere.nom}</span>` : '—'}</td>
+                  <td>${a.heureDebut ? `${a.heureDebut}–${a.heureFin || ''}` : '—'}</td>
+                  <td>${radios(a.apprenant._id, a.seance && a.seance.statutPresence)}</td>
+                  <td><input class="form-control pr-note" style="min-width:140px" value="${a.seance && a.seance.note ? a.seance.note : ''}"></td>
+                </tr>`).join('') : '<tr><td colspan="5"><div class="empty-state"><i class="fas fa-clipboard-check"></i><p>Personne de prévu ce jour</p></div></td></tr>'}
+            </tbody>
+          </table>
+        </div>
+        <div class="card-body d-flex justify-content-end">
+          <button class="btn btn-primary" onclick="savePresences()"><i class="fas fa-save"></i> Enregistrer la feuille</button>
+        </div>
+      </div>
+
+      <div class="card" style="margin-top:1.5rem">
+        <div class="card-header">Séances des 7 derniers jours</div>
+        <div class="table-responsive">
+          <table>
+            <thead><tr><th>Date</th><th>Apprenant</th><th>Horaire</th><th>Présence</th></tr></thead>
+            <tbody>
+              ${(historique.data || []).map(s => `
+                <tr>
+                  <td>${formatDate(s.date)}</td>
+                  <td>${s.apprenant ? s.apprenant.nom : '—'}</td>
+                  <td>${s.heureDebut || ''}${s.heureFin ? '–' + s.heureFin : ''}</td>
+                  <td>${s.statutPresence ? badgePresence(s.statutPresence) : '<span class="text-muted">non pointé</span>'}</td>
+                </tr>`).join('') || '<tr><td colspan="4" class="text-muted" style="padding:1rem">Aucune séance récente</td></tr>'}
+            </tbody>
+          </table>
+        </div>
+      </div>`;
+
+    document.getElementById('pr-date').addEventListener('change', e => { date = e.target.value; load(); });
+  }
+
+  window.addPresenceRow = () => {
+    const tbody = document.getElementById('pr-tbody');
+    if (tbody.querySelector('.empty-state')) tbody.innerHTML = '';
+    const opts = apprenantsAll.map(a => `<option value="${a._id}">${a.nom}${a.matiere ? ' — ' + a.matiere.nom : ''}</option>`).join('');
+    const id = 'new-' + Date.now();
+    tbody.insertAdjacentHTML('beforeend', `
+      <tr data-apprenant="" data-debut="" data-fin="" class="pr-new">
+        <td><select class="form-select pr-new-app" style="min-width:160px"><option value="">— Choisir —</option>${opts}</select></td>
+        <td>—</td>
+        <td><input type="time" class="form-control pr-new-debut" style="width:110px"></td>
+        <td>${Object.entries(presenceLabels).map(([v, [, l]]) => `<label style="display:inline-flex;align-items:center;gap:.25rem;margin-right:.6rem;font-size:.82rem"><input type="radio" name="pr-${id}" value="${v}"> ${l}</label>`).join('')}</td>
+        <td><input class="form-control pr-note"></td>
+      </tr>`);
+  };
+
+  window.savePresences = async () => {
+    const lignes = [];
+    document.querySelectorAll('#pr-tbody tr').forEach(tr => {
+      let apprenantId = tr.dataset.apprenant;
+      let heureDebut = tr.dataset.debut;
+      if (tr.classList.contains('pr-new')) {
+        apprenantId = tr.querySelector('.pr-new-app')?.value || '';
+        heureDebut = tr.querySelector('.pr-new-debut')?.value || '';
+      }
+      if (!apprenantId) return;
+      const checked = tr.querySelector('input[type=radio]:checked');
+      lignes.push({
+        apprenantId,
+        heureDebut: heureDebut || null,
+        heureFin: tr.dataset.fin || null,
+        statutPresence: checked ? checked.value : null,
+        note: tr.querySelector('.pr-note')?.value || null,
+      });
+    });
+    try {
+      await api.post('/formation/feuille', { date, lignes });
+      toast('Feuille enregistrée', 'success');
+      navigateTo('presences');
+    } catch (e) { toast(e.message, 'error'); }
+  };
+
+  await load();
+}
+
+function badgePresence(s) {
+  const [cls, label] = presenceLabels[s] || ['secondary', s];
+  return `<span class="badge badge-${cls}">${label}</span>`;
+}
 
 // ============================================================
 // MODAL HELPER

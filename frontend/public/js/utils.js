@@ -86,7 +86,7 @@ function statusBadge(statut) {
   return `<span class="badge badge-${cls}">${label}</span>`;
 }
 
-// Module labels (centres)
+// Module labels (cases à cocher dans la page Centres)
 const moduleLabels = {
   dashboard: 'Tableau de bord',
   clients: 'Clients',
@@ -98,8 +98,35 @@ const moduleLabels = {
   rapports: 'Rapports',
   employes: 'Employés',
   stocks: 'Stocks',
+  apprenants: 'Formation (apprenants, emploi du temps, présences)',
 };
 const ALL_MODULES = Object.keys(moduleLabels);
+
+// Libellés de page (titre topbar + sidebar) — inclut les sous-pages du module Formation
+const pageLabels = {
+  apprenants: 'Apprenants',
+  planning: 'Emploi du temps',
+  presences: 'Présences',
+};
+
+// Jours de la semaine (ISO : lundi = 1)
+const JOURS = ['', 'Lundi', 'Mardi', 'Mercredi', 'Jeudi', 'Vendredi', 'Samedi', 'Dimanche'];
+const JOURS_COURT = ['', 'Lun', 'Mar', 'Mer', 'Jeu', 'Ven', 'Sam', 'Dim'];
+
+const statutApprenantLabels = {
+  inscrit: ['secondary', 'Inscrit'],
+  en_cours: ['primary', 'En cours'],
+  termine: ['success', 'Terminé'],
+  abandonne: ['danger', 'Abandon'],
+};
+const niveauLabels = { debutant: 'Débutant', intermediaire: 'Intermédiaire', avance: 'Avancé' };
+
+const presenceLabels = {
+  present: ['success', 'Présent'],
+  retard: ['warning', 'Retard'],
+  absent: ['danger', 'Absent'],
+  excuse: ['secondary', 'Excusé'],
+};
 
 // Category labels
 const categorieLabels = {

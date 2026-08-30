@@ -50,6 +50,7 @@ app.get('/api/health', (req, res) => res.json({ ok: true, ts: Date.now() }));
 // Routes API
 app.use('/api/auth', require('./routes/auth'));
 app.use('/api/services', require('./routes/services'));
+app.use('/api/formation', require('./routes/formation'));
 app.use('/api/dashboard', require('./routes/dashboard'));
 app.use('/api/clients', require('./routes/clients'));
 app.use('/api/prestations', require('./routes/prestations'));
