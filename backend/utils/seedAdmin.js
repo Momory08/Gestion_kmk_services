@@ -1,12 +1,36 @@
 /**
- * Script de seed — crée le compte admin initial
- * Exécution : node utils/seedAdmin.js
+ * Script de seed — crée les centres, le compte admin et les données par défaut.
+ * Idempotent : peut être relancé sans risque.
+ * Exécution : node utils/seedAdmin.js  (ou  npm run seed)
  */
-require('dotenv').config();
-const mongoose = require('mongoose');
-const User = require('../models/User');
-const Prestation = require('../models/Prestation');
-const Parametre = require('../models/Parametre');
+const path = require('path');
+require('dotenv').config({ path: path.join(__dirname, '..', '.env') });
+const { eq } = require('drizzle-orm');
+const { db, schema, client } = require('../db');
+const { hashPassword } = require('../db/helpers');
+
+const { services, users, prestations, parametres } = schema;
+
+const MODULES_COMPLET = ['dashboard', 'clients', 'prestations', 'devis', 'factures', 'recettes', 'depenses', 'rapports', 'employes', 'stocks'];
+const MODULES_CENTRE = ['dashboard', 'clients', 'factures', 'recettes', 'depenses', 'rapports'];
+
+const centresInitiaux = [
+  {
+    prefixe: 'KMK', nom: 'Prestation Services', modules: MODULES_COMPLET,
+    nomEntreprise: 'KMK Prestation Services', couleurPrimaire: '#0d6efd',
+    piedPage: 'Merci pour votre confiance - KMK Prestation Services',
+  },
+  {
+    prefixe: 'FORM', nom: 'Centre de Formation', modules: MODULES_CENTRE,
+    nomEntreprise: 'KMK - Centre de Formation Informatique', couleurPrimaire: '#6f42c1',
+    piedPage: 'Merci pour votre confiance - Centre de Formation',
+  },
+  {
+    prefixe: 'DECO', nom: 'Centre de Décoration', modules: MODULES_CENTRE,
+    nomEntreprise: 'KMK - Décoration Textile', couleurPrimaire: '#e83e8c',
+    piedPage: 'Merci pour votre confiance - Atelier de Décoration',
+  },
+];
 
 const prestationsInitiales = [
   { nom: 'Développement de site web', categorie: 'developpement_web', prixUnitaire: 150000, unite: 'projet', description: 'Création de site web professionnel' },
@@ -19,32 +43,71 @@ const prestationsInitiales = [
   { nom: 'Vente ordinateur portable', categorie: 'vente_materiel', prixUnitaire: 350000, unite: 'unité', description: 'Ordinateur portable neuf avec garantie' },
 ];
 
-async function seed() {
-  await mongoose.connect(process.env.MONGODB_URI);
-  console.log('MongoDB connecté');
+// Tables possédant une colonne service_id à rattacher au centre principal
+const TABLES_SCOPEES = ['clients', 'prestations', 'depenses', 'recettes', 'employes', 'stocks', 'mouvements_stock', 'journal', 'factures', 'devis'];
 
-  // Créer admin
-  const existing = await User.findOne({ email: 'admin@kmk.com' });
-  if (!existing) {
-    await User.create({ nom: 'Administrateur KMK', email: 'admin@kmk.com', password: 'Admin@2024', role: 'admin', telephone: '+221 XX XXX XXXX' });
+async function seed() {
+  await client.execute('SELECT 1');
+  console.log('Turso connecté');
+
+  // 1. Centres
+  for (const c of centresInitiaux) {
+    const existe = await db.query.services.findFirst({ where: eq(services.prefixe, c.prefixe) });
+    if (!existe) {
+      await db.insert(services).values(c);
+      console.log(`✅ Centre créé : ${c.prefixe} — ${c.nom}`);
+    }
+  }
+  const kmk = await db.query.services.findFirst({ where: eq(services.prefixe, 'KMK') });
+
+  // 2. Admin (global : serviceId = null)
+  const admin = await db.query.users.findFirst({ where: eq(users.email, 'admin@kmk.com') });
+  if (!admin) {
+    await db.insert(users).values({
+      nom: 'Administrateur KMK',
+      email: 'admin@kmk.com',
+      password: await hashPassword('Admin@2024'),
+      role: 'admin',
+      telephone: '+221 XX XXX XXXX',
+      serviceId: null,
+    });
     console.log('✅ Admin créé : admin@kmk.com / Admin@2024');
+  } else if (admin.serviceId) {
+    await db.update(users).set({ serviceId: null }).where(eq(users._id, admin._id));
+    console.log('ℹ️  Admin repassé en global (serviceId = null)');
   } else {
     console.log('ℹ️  Admin existe déjà');
   }
 
-  // Créer prestations par défaut
-  const existPrest = await Prestation.countDocuments();
-  if (existPrest === 0) {
-    await Prestation.insertMany(prestationsInitiales);
+  // 3. Prestations par défaut (centre principal)
+  const existPrest = await db.query.prestations.findFirst();
+  if (!existPrest) {
+    await db.insert(prestations).values(prestationsInitiales.map(p => ({ ...p, serviceId: kmk._id })));
     console.log(`✅ ${prestationsInitiales.length} prestations créées`);
   }
 
-  // Créer paramètres par défaut
-  const existParam = await Parametre.countDocuments();
-  if (existParam === 0) {
-    await Parametre.create({ nomEntreprise: 'KMK Prestation Services', devise: 'GNF', tauxTVA: 0, piedPage: 'Merci pour votre confiance - KMK Prestation Services' });
+  // 4. Paramètres globaux (devise, TVA)
+  const existParam = await db.query.parametres.findFirst();
+  if (!existParam) {
+    await db.insert(parametres).values({
+      nomEntreprise: 'KMK Prestation Services',
+      devise: 'GNF',
+      tauxTVA: 0,
+      piedPage: 'Merci pour votre confiance - KMK Prestation Services',
+    });
     console.log('✅ Paramètres initiaux créés');
   }
+
+  // 5. Backfill : toute donnée sans centre est rattachée au centre principal
+  let rattachees = 0;
+  for (const table of TABLES_SCOPEES) {
+    const r = await client.execute({
+      sql: `UPDATE ${table} SET service_id = ? WHERE service_id IS NULL`,
+      args: [kmk._id],
+    });
+    rattachees += r.rowsAffected || 0;
+  }
+  if (rattachees > 0) console.log(`✅ ${rattachees} enregistrement(s) rattaché(s) au centre ${kmk.prefixe}`);
 
   console.log('\n🚀 Base de données initialisée avec succès !');
   console.log('   Connexion : admin@kmk.com / Admin@2024');

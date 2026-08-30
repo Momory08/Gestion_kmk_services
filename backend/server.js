@@ -1,11 +1,11 @@
-require('dotenv').config();
+const path = require('path');
+require('dotenv').config({ path: path.join(__dirname, '.env') });
 const express = require('express');
 const cors = require('cors');
 const helmet = require('helmet');
 const morgan = require('morgan');
 const rateLimit = require('express-rate-limit');
 const cookieParser = require('cookie-parser');
-const path = require('path');
 const connectDB = require('./config/db');
 
 connectDB();
@@ -39,6 +39,7 @@ app.use('/uploads', express.static(path.join(__dirname, 'uploads')));
 
 // Routes API
 app.use('/api/auth', require('./routes/auth'));
+app.use('/api/services', require('./routes/services'));
 app.use('/api/dashboard', require('./routes/dashboard'));
 app.use('/api/clients', require('./routes/clients'));
 app.use('/api/prestations', require('./routes/prestations'));

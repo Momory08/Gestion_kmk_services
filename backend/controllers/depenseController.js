@@ -1,22 +1,29 @@
-const Depense = require('../models/Depense');
+const { eq, and, gte, lte, desc, count } = require('drizzle-orm');
+const { db, schema } = require('../db');
+const { sameService } = require('../middleware/auth');
+const { serviceFilter, requireServiceChosen } = require('../utils/scope');
+
+const { depenses } = schema;
 
 exports.getDepenses = async (req, res) => {
   try {
     const { categorie, dateDebut, dateFin, page = 1, limit = 20 } = req.query;
-    const query = {};
-    if (categorie) query.categorie = categorie;
-    if (dateDebut || dateFin) {
-      query.date = {};
-      if (dateDebut) query.date.$gte = new Date(dateDebut);
-      if (dateFin) query.date.$lte = new Date(dateFin);
-    }
-    const total = await Depense.countDocuments(query);
-    const depenses = await Depense.find(query)
-      .populate('creePar', 'nom')
-      .sort({ date: -1 })
-      .skip((page - 1) * limit)
-      .limit(Number(limit));
-    res.json({ success: true, data: depenses, total, pages: Math.ceil(total / limit) });
+    const filters = [serviceFilter(depenses, req)];
+    if (categorie) filters.push(eq(depenses.categorie, categorie));
+    if (dateDebut) filters.push(gte(depenses.date, new Date(dateDebut)));
+    if (dateFin) filters.push(lte(depenses.date, new Date(dateFin)));
+    const where = and(...filters);
+
+    const [{ value: total }] = await db.select({ value: count() }).from(depenses).where(where);
+    const rows = await db.query.depenses.findMany({
+      where,
+      with: { creePar: { columns: { _id: true, nom: true } } },
+      orderBy: [desc(depenses.date)],
+      limit: Number(limit),
+      offset: (Number(page) - 1) * Number(limit),
+    });
+
+    res.json({ success: true, data: rows, total, pages: Math.ceil(total / limit) });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
   }
@@ -24,7 +31,18 @@ exports.getDepenses = async (req, res) => {
 
 exports.createDepense = async (req, res) => {
   try {
-    const depense = await Depense.create({ ...req.body, creePar: req.user._id });
+    if (!requireServiceChosen(req, res)) return;
+    const { categorie, description, montant, date, modePaiement, justificatif } = req.body;
+    const [depense] = await db.insert(depenses).values({
+      serviceId: req.serviceId,
+      categorie,
+      description,
+      montant,
+      date: date ? new Date(date) : new Date(),
+      modePaiement: modePaiement || 'especes',
+      justificatif,
+      creeParId: req.user._id,
+    }).returning();
     res.status(201).json({ success: true, data: depense });
   } catch (error) {
     res.status(400).json({ success: false, message: error.message });
@@ -33,8 +51,17 @@ exports.createDepense = async (req, res) => {
 
 exports.updateDepense = async (req, res) => {
   try {
-    const depense = await Depense.findByIdAndUpdate(req.params.id, req.body, { new: true, runValidators: true });
-    if (!depense) return res.status(404).json({ success: false, message: 'Dépense introuvable' });
+    const existing = await db.query.depenses.findFirst({ where: eq(depenses._id, req.params.id) });
+    if (!sameService(existing, req)) return res.status(404).json({ success: false, message: 'Dépense introuvable' });
+    const { categorie, description, montant, date, modePaiement, justificatif } = req.body;
+    const [depense] = await db.update(depenses).set({
+      categorie,
+      description,
+      montant,
+      date: date ? new Date(date) : undefined,
+      modePaiement,
+      justificatif,
+    }).where(eq(depenses._id, req.params.id)).returning();
     res.json({ success: true, data: depense });
   } catch (error) {
     res.status(400).json({ success: false, message: error.message });
@@ -43,7 +70,9 @@ exports.updateDepense = async (req, res) => {
 
 exports.deleteDepense = async (req, res) => {
   try {
-    await Depense.findByIdAndDelete(req.params.id);
+    const existing = await db.query.depenses.findFirst({ where: eq(depenses._id, req.params.id) });
+    if (!sameService(existing, req)) return res.status(404).json({ success: false, message: 'Dépense introuvable' });
+    await db.delete(depenses).where(eq(depenses._id, req.params.id));
     res.json({ success: true, message: 'Dépense supprimée' });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });

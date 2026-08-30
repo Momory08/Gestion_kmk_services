@@ -1,22 +1,31 @@
-const Recette = require('../models/Recette');
+const { eq, and, gte, lte, desc, count } = require('drizzle-orm');
+const { db, schema } = require('../db');
+const { sameService } = require('../middleware/auth');
+const { serviceFilter, requireServiceChosen } = require('../utils/scope');
+
+const { recettes, factures } = schema;
 
 exports.getRecettes = async (req, res) => {
   try {
     const { dateDebut, dateFin, page = 1, limit = 20 } = req.query;
-    const query = {};
-    if (dateDebut || dateFin) {
-      query.date = {};
-      if (dateDebut) query.date.$gte = new Date(dateDebut);
-      if (dateFin) query.date.$lte = new Date(dateFin);
-    }
-    const total = await Recette.countDocuments(query);
-    const recettes = await Recette.find(query)
-      .populate('client', 'nom')
-      .populate('facture', 'numero')
-      .sort({ date: -1 })
-      .skip((page - 1) * limit)
-      .limit(Number(limit));
-    res.json({ success: true, data: recettes, total, pages: Math.ceil(total / limit) });
+    const filters = [serviceFilter(recettes, req)];
+    if (dateDebut) filters.push(gte(recettes.date, new Date(dateDebut)));
+    if (dateFin) filters.push(lte(recettes.date, new Date(dateFin)));
+    const where = and(...filters);
+
+    const [{ value: total }] = await db.select({ value: count() }).from(recettes).where(where);
+    const rows = await db.query.recettes.findMany({
+      where,
+      with: {
+        client: { columns: { _id: true, nom: true } },
+        facture: { columns: { _id: true, numero: true } },
+      },
+      orderBy: [desc(recettes.date)],
+      limit: Number(limit),
+      offset: (Number(page) - 1) * Number(limit),
+    });
+
+    res.json({ success: true, data: rows, total, pages: Math.ceil(total / limit) });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
   }
@@ -24,10 +33,24 @@ exports.getRecettes = async (req, res) => {
 
 exports.createRecette = async (req, res) => {
   try {
-    const recette = await Recette.create({ ...req.body, creePar: req.user._id });
-    if (recette.facture) {
-      const Facture = require('../models/Facture');
-      await Facture.findByIdAndUpdate(recette.facture, { statut: 'payee' });
+    if (!requireServiceChosen(req, res)) return;
+    const { client, facture, description, montant, date, modePaiement } = req.body;
+    const [recette] = await db.insert(recettes).values({
+      serviceId: req.serviceId,
+      clientId: client || null,
+      factureId: facture || null,
+      description,
+      montant,
+      date: date ? new Date(date) : new Date(),
+      modePaiement: modePaiement || 'especes',
+      creeParId: req.user._id,
+    }).returning();
+
+    if (recette.factureId) {
+      const f = await db.query.factures.findFirst({ where: eq(factures._id, recette.factureId) });
+      if (sameService(f, req)) {
+        await db.update(factures).set({ statut: 'payee' }).where(eq(factures._id, recette.factureId));
+      }
     }
     res.status(201).json({ success: true, data: recette });
   } catch (error) {
@@ -37,7 +60,9 @@ exports.createRecette = async (req, res) => {
 
 exports.deleteRecette = async (req, res) => {
   try {
-    await Recette.findByIdAndDelete(req.params.id);
+    const existing = await db.query.recettes.findFirst({ where: eq(recettes._id, req.params.id) });
+    if (!sameService(existing, req)) return res.status(404).json({ success: false, message: 'Recette introuvable' });
+    await db.delete(recettes).where(eq(recettes._id, req.params.id));
     res.json({ success: true, message: 'Recette supprimée' });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });

@@ -7,7 +7,47 @@ const App = {
   currentPage: null,
   stockAlertes: 0,
   facturesImpayees: 0,
+  services: [],          // liste des centres (admin)
+  currentService: null,  // centre sélectionné par l'admin (null = consolidé)
 };
+
+// L'utilisateur a-t-il accès à ce module ? (admin : tout ; gérant : selon son centre)
+function hasModule(mod) {
+  if (!App.user || !App.user.service) return true;
+  return (App.user.service.modules || []).includes(mod);
+}
+
+// Un admin (non rattaché à un centre) doit choisir un centre à la création
+function needsServicePicker() {
+  return App.user && App.user.role === 'admin' && !App.user.service && !App.currentService;
+}
+
+function serviceOptionsHTML(selected = '') {
+  return App.services
+    .filter(s => s.actif !== false)
+    .map(s => `<option value="${s._id}" ${s._id === selected ? 'selected' : ''}>${s.nom}</option>`)
+    .join('');
+}
+
+// Champ « Centre » à insérer dans les formulaires de création (admin sans centre courant)
+function serviceFieldHTML(id = 'x-service') {
+  if (!needsServicePicker()) return '';
+  return `<div class="form-group"><label class="form-label">Centre *</label>
+    <select class="form-select" id="${id}"><option value="">-- Choisir le centre --</option>${serviceOptionsHTML()}</select></div>`;
+}
+
+function serviceFieldValue(id = 'x-service') {
+  if (needsServicePicker()) return document.getElementById(id)?.value || '';
+  return App.currentService || undefined;
+}
+
+// Renseigne body.service pour une création ; renvoie false si le centre manque
+function fillService(body, id = 'x-service') {
+  const v = serviceFieldValue(id);
+  if (needsServicePicker() && !v) { toast('Choisir le centre', 'error'); return false; }
+  if (v) body.service = v;
+  return true;
+}
 
 // ============================================================
 // INIT
@@ -17,12 +57,23 @@ document.addEventListener('DOMContentLoaded', async () => {
   try {
     const { user } = await api.get('/auth/me');
     App.user = user;
-    await loadParams();
+    await afterLogin();
     showApp();
   } catch {
     showAuth();
   }
 });
+
+// Charge les données communes après authentification
+async function afterLogin() {
+  App.currentService = null;
+  api.setService(null);
+  try {
+    const { data } = await api.get('/services');
+    App.services = data || [];
+  } catch { App.services = []; }
+  await loadParams();
+}
 
 // ============================================================
 // THEME
@@ -57,7 +108,7 @@ async function handleLogin(e) {
       password: document.getElementById('login-password').value,
     });
     App.user = user;
-    await loadParams();
+    await afterLogin();
     showApp();
   } catch (err) {
     errEl.textContent = err.message;
@@ -116,8 +167,9 @@ async function loadParams() {
   try {
     const { data } = await api.get('/parametres');
     App.params = data;
-    document.getElementById('sidebar-company-name').textContent = data.nomEntreprise;
-    document.title = data.nomEntreprise;
+    const nom = App.user && App.user.service ? App.user.service.nom : data.nomEntreprise;
+    document.getElementById('sidebar-company-name').textContent = nom;
+    document.title = nom;
     if (data.couleurPrimaire) {
       document.documentElement.style.setProperty('--primary', data.couleurPrimaire);
       document.documentElement.style.setProperty('--sidebar-active', data.couleurPrimaire);
@@ -127,8 +179,9 @@ async function loadParams() {
 
 async function loadNotifications() {
   try {
+    const wantStocks = hasModule('stocks');
     const [stocks, dash] = await Promise.all([
-      api.get('/stocks?alerteOnly=true'),
+      wantStocks ? api.get('/stocks?alerteOnly=true') : Promise.resolve({ alertes: 0 }),
       api.get('/dashboard'),
     ]);
     App.stockAlertes = stocks.alertes || 0;
@@ -149,12 +202,42 @@ function renderSidebar() {
   document.getElementById('user-avatar').textContent = userInitials;
   document.getElementById('user-name').textContent = App.user.nom;
   document.getElementById('user-role').textContent = App.user.role === 'admin' ? 'Administrateur' : 'Employé';
+  document.getElementById('user-service').textContent =
+    App.user.service ? App.user.service.nom : (App.user.role === 'admin' ? 'Tous les centres' : '');
 
   // Masquer les liens admin si non-admin
   if (App.user.role !== 'admin') {
     document.querySelectorAll('[data-admin]').forEach(el => el.style.display = 'none');
   }
+
+  // Gérant : masquer les modules non activés pour son centre
+  const MODULE_PAGES = ['clients', 'prestations', 'devis', 'factures', 'recettes', 'depenses', 'rapports', 'employes', 'stocks'];
+  MODULE_PAGES.forEach(page => {
+    const el = document.querySelector(`.nav-item[data-page="${page}"]`);
+    if (el) el.style.display = hasModule(page) ? '' : 'none';
+  });
+
+  // Sélecteur de centre (admin uniquement)
+  const sw = document.getElementById('service-switcher');
+  if (sw) {
+    if (App.user.role === 'admin' && !App.user.service && App.services.length) {
+      sw.innerHTML = `<option value="">🏢 Tous les centres (consolidé)</option>` +
+        App.services.map(s => `<option value="${s._id}" ${App.currentService === s._id ? 'selected' : ''}>${s.nom}</option>`).join('');
+      sw.style.display = '';
+    } else {
+      sw.style.display = 'none';
+    }
+  }
 }
+
+window.switchService = (id) => {
+  App.currentService = id || null;
+  api.setService(App.currentService);
+  const sw = document.getElementById('service-switcher');
+  if (sw) sw.value = id || '';
+  loadNotifications();
+  navigateTo(App.currentPage || 'dashboard');
+};
 
 function navigateTo(page) {
   App.currentPage = page;
@@ -182,16 +265,33 @@ function navigateTo(page) {
     journal:     renderJournal,
     parametres:  renderParametres,
     users:       renderUsers,
+    services:    renderServices,
   };
 
+  // Garde-fou : un gérant ne peut pas ouvrir un module non autorisé
+  const MODULE_PAGES = ['clients', 'prestations', 'devis', 'factures', 'recettes', 'depenses', 'rapports', 'employes', 'stocks'];
+  if (MODULE_PAGES.includes(page) && !hasModule(page)) {
+    content.innerHTML = '<div class="empty-state"><i class="fas fa-lock"></i><p>Module non disponible pour votre centre</p></div>';
+    return;
+  }
+
   const fn = pages[page];
-  if (fn) fn(content);
-  else content.innerHTML = '<div class="empty-state"><i class="fas fa-tools"></i><p>Page en construction</p></div>';
+  if (fn) {
+    Promise.resolve()
+      .then(() => fn(content))
+      .catch(err => {
+        content.innerHTML = `<div class="alert alert-danger"><i class="fas fa-exclamation-circle"></i> ${err.message || err}</div>
+          <p style="margin-top:.5rem;color:var(--text-muted);font-size:.85rem">Si l'erreur mentionne « no such table » ou « service », la base n'est pas encore migrée : lancer <code>npm run db:migrate</code> puis <code>npm run seed</code> côté backend.</p>`;
+      });
+  } else {
+    content.innerHTML = '<div class="empty-state"><i class="fas fa-tools"></i><p>Page en construction</p></div>';
+  }
 }
 
 function getPageTitle(page) {
   const t = {
     dashboard:   'Tableau de bord',
+    services:    'Gestion des Centres',
     clients:     'Gestion des Clients',
     prestations: 'Catalogue des Prestations',
     devis:       'Devis & Proformas',
@@ -224,9 +324,34 @@ async function renderDashboard(container) {
 
     container.innerHTML = `
       <div class="page-header">
-        <h1>Tableau de bord</h1>
+        <h1>Tableau de bord${data.consolide ? ' — Consolidé' : (App.currentService ? ' — ' + (App.services.find(s => s._id === App.currentService)?.nom || '') : '')}</h1>
         <span style="color:var(--text-muted);font-size:.875rem"><i class="fas fa-calendar-alt"></i> ${formatDate(new Date(), { weekday:'long', year:'numeric', month:'long', day:'numeric' })}</span>
       </div>
+
+      ${(data.parService && data.parService.length) ? `
+      <div class="card" style="margin-bottom:1.5rem">
+        <div class="card-header"><i class="fas fa-building"></i> Vue par centre — ce mois</div>
+        <div class="table-responsive"><table>
+          <thead><tr><th>Centre</th><th>Recettes</th><th>Dépenses</th><th>Bénéfice</th><th>Solde cumulé</th><th></th></tr></thead>
+          <tbody>
+            ${data.parService.map(p => `
+              <tr>
+                <td><strong>${p.service.nom}</strong> <span class="badge badge-secondary">${p.service.prefixe}</span></td>
+                <td class="text-success">${formatMoney(p.recettesMois, d)}</td>
+                <td class="text-danger">${formatMoney(p.depensesMois, d)}</td>
+                <td style="color:${p.beneficeMois >= 0 ? 'var(--success)' : 'var(--danger)'};font-weight:700">${formatMoney(p.beneficeMois, d)}</td>
+                <td style="font-weight:700">${formatMoney(p.soldeCumule, d)}</td>
+                <td><button class="btn btn-sm btn-outline-primary" onclick="switchService('${p.service._id}')">Voir <i class="fas fa-arrow-right"></i></button></td>
+              </tr>`).join('')}
+          </tbody>
+        </table></div>
+      </div>` : ''}
+
+      ${data.soldeCumule !== undefined && !data.consolide ? `
+      <div class="stat-card" style="margin-bottom:1.5rem;border-left:4px solid var(--primary)">
+        <div class="stat-icon" style="background:rgba(13,110,253,.12);color:var(--primary)"><i class="fas fa-piggy-bank"></i></div>
+        <div class="stat-info"><div class="stat-value">${formatMoney(data.soldeCumule, d)}</div><div class="stat-label">Solde cumulé du centre (recettes − dépenses, tout l'historique)</div></div>
+      </div>` : ''}
 
       <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:1rem;margin-bottom:1.5rem">
         ${statCard('fa-users','Clients',data.totalClients,'','#4f46e5','rgba(79,70,229,.12)')}
@@ -363,6 +488,7 @@ window.openClientModal = async (id = null) => {
     client = data;
   }
   openModal('Client', `
+    ${id ? '' : serviceFieldHTML('c-service')}
     <div class="form-group"><label class="form-label">Nom *</label><input class="form-control" id="c-nom" value="${client.nom || ''}"></div>
     <div class="form-group"><label class="form-label">Téléphone *</label><input class="form-control" id="c-tel" value="${client.telephone || ''}"></div>
     <div class="form-group"><label class="form-label">Email</label><input class="form-control" id="c-email" type="email" value="${client.email || ''}"></div>
@@ -379,6 +505,7 @@ window.openClientModal = async (id = null) => {
       notes: document.getElementById('c-notes').value,
     };
     if (!body.nom || !body.telephone) { toast('Nom et téléphone requis', 'error'); return false; }
+    if (!id && !fillService(body, 'c-service')) return false;
     if (id) await api.put(`/clients/${id}`, body);
     else await api.post('/clients', body);
     toast(id ? 'Client modifié' : 'Client créé', 'success');
@@ -431,6 +558,7 @@ window.openPrestationModal = async (id = null) => {
   if (id) { const { data } = await api.get(`/prestations`); p = data.find(x => x._id === id) || {}; }
   const cats = Object.entries(categorieLabels).map(([v, l]) => `<option value="${v}" ${p.categorie === v ? 'selected' : ''}>${l}</option>`).join('');
   openModal('Prestation', `
+    ${id ? '' : serviceFieldHTML('p-service')}
     <div class="form-group"><label class="form-label">Nom *</label><input class="form-control" id="p-nom" value="${p.nom || ''}"></div>
     <div class="form-group"><label class="form-label">Catégorie *</label><select class="form-select" id="p-cat"><option value="">-- Choisir --</option>${cats}</select></div>
     <div class="form-group"><label class="form-label">Prix Unitaire *</label><input class="form-control" id="p-prix" type="number" value="${p.prixUnitaire || ''}"></div>
@@ -439,6 +567,7 @@ window.openPrestationModal = async (id = null) => {
   `, async () => {
     const body = { nom: document.getElementById('p-nom').value, categorie: document.getElementById('p-cat').value, prixUnitaire: +document.getElementById('p-prix').value, unite: document.getElementById('p-unite').value, description: document.getElementById('p-desc').value };
     if (!body.nom || !body.categorie || !body.prixUnitaire) { toast('Champs requis manquants', 'error'); return false; }
+    if (!id && !fillService(body, 'p-service')) return false;
     if (id) await api.put(`/prestations/${id}`, body);
     else await api.post('/prestations', body);
     toast(id ? 'Prestation modifiée' : 'Prestation créée', 'success');
@@ -621,6 +750,7 @@ window.openFactureModal = async () => {
   const prestOpts = prestations.map(p => `<option value="${p._id}" data-prix="${p.prixUnitaire}">${p.nom} - ${formatMoney(p.prixUnitaire, App.params.devise)}</option>`).join('');
 
   openModal('Nouvelle Facture', `
+    ${serviceFieldHTML('f-service')}
     <div class="form-group"><label class="form-label">Client *</label><select class="form-select" id="f-client"><option value="">-- Choisir client --</option>${clientOpts}</select></div>
     <div class="form-group"><label class="form-label">Date d'échéance</label><input class="form-control" id="f-echeance" type="date"></div>
     <hr>
@@ -650,14 +780,16 @@ window.openFactureModal = async () => {
     if (!clientId) { toast('Sélectionner un client', 'error'); return false; }
     if (!lignes.length) { toast('Ajouter au moins une ligne', 'error'); return false; }
 
-    await api.post('/factures', {
+    const body = {
       client: clientId,
       lignes,
       remise: +document.getElementById('f-remise').value,
       tva: +document.getElementById('f-tva').value,
       notes: document.getElementById('f-notes').value,
       dateEcheance: document.getElementById('f-echeance').value || null,
-    });
+    };
+    if (!fillService(body, 'f-service')) return false;
+    await api.post('/factures', body);
     toast('Facture créée', 'success');
     navigateTo('factures');
   }, 'lg');
@@ -776,6 +908,7 @@ window.openDevisModal = async () => {
   const prestOpts = prestationsRes.data.map(p => `<option value="${p._id}" data-prix="${p.prixUnitaire}">${p.nom} — ${formatMoney(p.prixUnitaire, App.params.devise)}</option>`).join('');
 
   openModal('Nouveau Devis / Proforma', `
+    ${serviceFieldHTML('dv-service')}
     <div class="form-group"><label class="form-label">Client *</label>
       <select class="form-select" id="dv-client"><option value="">— Choisir client —</option>${clientOpts}</select>
     </div>
@@ -808,14 +941,16 @@ window.openDevisModal = async () => {
     if (!clientId) { toast('Sélectionner un client', 'error'); return false; }
     if (!lignes.length) { toast('Ajouter au moins une ligne', 'error'); return false; }
 
-    await api.post('/devis', {
+    const body = {
       client: clientId,
       lignes,
       remise: +document.getElementById('dv-remise').value,
       tva: +document.getElementById('dv-tva').value,
       validiteJours: +document.getElementById('dv-validite').value || 30,
       notes: document.getElementById('dv-notes').value,
-    });
+    };
+    if (!fillService(body, 'dv-service')) return false;
+    await api.post('/devis', body);
     toast('Devis créé', 'success');
     navigateTo('devis');
   }, 'lg');
@@ -927,6 +1062,7 @@ window.openDepenseModal = async (id = null) => {
   const catOpts = cats.map(c => `<option value="${c}" ${d.categorie===c?'selected':''}>${categorieLabels[c]}</option>`).join('');
 
   openModal('Dépense', `
+    ${id ? '' : serviceFieldHTML('d-service')}
     <div class="form-group"><label class="form-label">Description *</label><input class="form-control" id="d-desc" value="${d.description||''}"></div>
     <div class="form-group"><label class="form-label">Catégorie *</label><select class="form-select" id="d-cat"><option value="">-- Choisir --</option>${catOpts}</select></div>
     <div class="form-group"><label class="form-label">Montant *</label><input class="form-control" id="d-montant" type="number" value="${d.montant||''}"></div>
@@ -941,6 +1077,7 @@ window.openDepenseModal = async (id = null) => {
   `, async () => {
     const body = { description: document.getElementById('d-desc').value, categorie: document.getElementById('d-cat').value, montant: +document.getElementById('d-montant').value, date: document.getElementById('d-date').value, modePaiement: document.getElementById('d-mode').value };
     if (!body.description || !body.categorie || !body.montant) { toast('Champs requis manquants', 'error'); return false; }
+    if (!id && !fillService(body, 'd-service')) return false;
     if (id) await api.put(`/depenses/${id}`, body);
     else await api.post('/depenses', body);
     toast(id ? 'Dépense modifiée' : 'Dépense créée', 'success');
@@ -997,6 +1134,7 @@ window.openRecetteModal = async () => {
   const clientOpts = clients.map(c => `<option value="${c._id}">${c.nom}</option>`).join('');
 
   openModal('Enregistrer une Recette', `
+    ${serviceFieldHTML('r-service')}
     <div class="form-group"><label class="form-label">Description *</label><input class="form-control" id="r-desc"></div>
     <div class="form-group"><label class="form-label">Client</label><select class="form-select" id="r-client"><option value="">-- Optionnel --</option>${clientOpts}</select></div>
     <div class="form-group"><label class="form-label">Montant *</label><input class="form-control" id="r-montant" type="number"></div>
@@ -1011,6 +1149,7 @@ window.openRecetteModal = async () => {
   `, async () => {
     const body = { description: document.getElementById('r-desc').value, client: document.getElementById('r-client').value || null, montant: +document.getElementById('r-montant').value, date: document.getElementById('r-date').value, modePaiement: document.getElementById('r-mode').value };
     if (!body.description || !body.montant) { toast('Champs requis manquants', 'error'); return false; }
+    if (!fillService(body, 'r-service')) return false;
     await api.post('/recettes', body);
     toast('Recette enregistrée', 'success');
     navigateTo('recettes');
@@ -1065,6 +1204,7 @@ window.openEmployeModal = async (id = null) => {
   let e = {};
   if (id) { const { data } = await api.get('/employes'); e = data.find(x => x._id === id) || {}; }
   openModal('Employé', `
+    ${id ? '' : serviceFieldHTML('e-service')}
     <div class="form-group"><label class="form-label">Nom *</label><input class="form-control" id="e-nom" value="${e.nom||''}"></div>
     <div class="form-group"><label class="form-label">Fonction *</label><input class="form-control" id="e-fonction" value="${e.fonction||''}"></div>
     <div class="form-group"><label class="form-label">Téléphone *</label><input class="form-control" id="e-tel" value="${e.telephone||''}"></div>
@@ -1075,6 +1215,7 @@ window.openEmployeModal = async (id = null) => {
   `, async () => {
     const body = { nom: document.getElementById('e-nom').value, fonction: document.getElementById('e-fonction').value, telephone: document.getElementById('e-tel').value, email: document.getElementById('e-email').value, salaire: +document.getElementById('e-salaire').value, dateEmbauche: document.getElementById('e-date').value, adresse: document.getElementById('e-adresse').value };
     if (!body.nom || !body.fonction || !body.telephone || !body.salaire || !body.dateEmbauche) { toast('Champs requis manquants', 'error'); return false; }
+    if (!id && !fillService(body, 'e-service')) return false;
     if (id) await api.put(`/employes/${id}`, body);
     else await api.post('/employes', body);
     toast(id ? 'Employé modifié' : 'Employé créé', 'success');
@@ -1148,6 +1289,7 @@ window.openStockModal = async (id = null) => {
   const catOpts = cats.map(c => `<option value="${c}" ${s.categorie===c?'selected':''}>${categorieLabels[c]}</option>`).join('');
 
   openModal('Produit', `
+    ${id ? '' : serviceFieldHTML('s-service')}
     <div class="form-group"><label class="form-label">Nom *</label><input class="form-control" id="s-nom" value="${s.nom||''}"></div>
     <div class="form-group"><label class="form-label">Catégorie *</label><select class="form-select" id="s-cat"><option value="">-- Choisir --</option>${catOpts}</select></div>
     <div class="form-group"><label class="form-label">Référence</label><input class="form-control" id="s-ref" value="${s.reference||''}"></div>
@@ -1161,6 +1303,7 @@ window.openStockModal = async (id = null) => {
   `, async () => {
     const body = { nom: document.getElementById('s-nom').value, categorie: document.getElementById('s-cat').value, reference: document.getElementById('s-ref').value, quantite: +document.getElementById('s-qte').value, seuilAlerte: +document.getElementById('s-seuil').value, prixAchat: +document.getElementById('s-pachat').value||undefined, prixVente: +document.getElementById('s-pvente').value||undefined, fournisseur: document.getElementById('s-fourn').value };
     if (!body.nom || !body.categorie) { toast('Champs requis manquants', 'error'); return false; }
+    if (!id && !fillService(body, 's-service')) return false;
     if (id) await api.put(`/stocks/${id}`, body);
     else await api.post('/stocks', body);
     toast(id ? 'Produit modifié' : 'Produit créé', 'success');
@@ -1188,8 +1331,8 @@ async function renderRapports(container) {
       <div class="page-header">
         <h1>Rapports & Statistiques</h1>
         <div class="d-flex gap-2">
-          <a href="${API_BASE.replace('/api','')}/api/rapports/pdf?type=${type}" target="_blank" class="btn btn-danger"><i class="fas fa-file-pdf"></i> PDF</a>
-          <a href="${API_BASE.replace('/api','')}/api/rapports/excel?type=${type}" class="btn btn-success"><i class="fas fa-file-excel"></i> Excel</a>
+          <a href="${API_BASE.replace('/api','')}/api/rapports/pdf?type=${type}${App.currentService ? '&service=' + App.currentService : ''}" target="_blank" class="btn btn-danger"><i class="fas fa-file-pdf"></i> PDF</a>
+          <a href="${API_BASE.replace('/api','')}/api/rapports/excel?type=${type}${App.currentService ? '&service=' + App.currentService : ''}" class="btn btn-success"><i class="fas fa-file-excel"></i> Excel</a>
         </div>
       </div>
       <div class="d-flex gap-2 mb-3 flex-wrap">
@@ -1262,11 +1405,13 @@ async function renderJournal(container) {
 async function renderParametres(container) {
   const { data: p } = await api.get('/parametres');
 
+  const isAdmin = App.user.role === 'admin';
   container.innerHTML = `
-    <div class="page-header"><h1>Paramètres de l'Entreprise</h1></div>
+    <div class="page-header"><h1>Paramètres</h1></div>
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:1.5rem;max-width:900px">
+      ${isAdmin ? `
       <div class="card">
-        <div class="card-header"><i class="fas fa-building"></i> Informations Générales</div>
+        <div class="card-header"><i class="fas fa-building"></i> Informations Générales (global)</div>
         <div class="card-body">
           <form id="form-params">
             <div class="form-group"><label class="form-label">Nom de l'entreprise</label><input class="form-control" id="param-nom" value="${p.nomEntreprise||''}"></div>
@@ -1280,7 +1425,7 @@ async function renderParametres(container) {
             <button class="btn btn-primary w-100" type="submit"><i class="fas fa-save"></i> Enregistrer</button>
           </form>
         </div>
-      </div>
+      </div>` : ''}
       <div class="card">
         <div class="card-header"><i class="fas fa-palette"></i> Interface & Apparence</div>
         <div class="card-body">
@@ -1309,7 +1454,7 @@ async function renderParametres(container) {
       </div>
     </div>`;
 
-  document.getElementById('form-params').addEventListener('submit', async e => {
+  document.getElementById('form-params')?.addEventListener('submit', async e => {
     e.preventDefault();
     try {
       const body = {
@@ -1340,28 +1485,133 @@ async function renderParametres(container) {
 }
 
 // ============================================================
+// CENTRES (Admin only)
+// ============================================================
+async function renderServices(container) {
+  const { data } = await api.get('/services');
+  App.services = data;
+
+  container.innerHTML = `
+    <div class="page-header">
+      <h1>Centres d'activité</h1>
+      <button class="btn btn-primary" onclick="openServiceModal()"><i class="fas fa-plus"></i> Nouveau Centre</button>
+    </div>
+    <div class="card">
+      <div class="table-responsive"><table>
+        <thead><tr><th>Nom</th><th>Préfixe</th><th>Modules actifs</th><th>Statut</th><th>Actions</th></tr></thead>
+        <tbody>
+          ${data.map(s => `
+            <tr style="${s.actif === false ? 'opacity:.5' : ''}">
+              <td><strong>${s.nom}</strong>${s.nomEntreprise && s.nomEntreprise !== s.nom ? `<br><small class="text-muted">${s.nomEntreprise}</small>` : ''}</td>
+              <td><span class="badge badge-primary">${s.prefixe}</span></td>
+              <td style="font-size:.8rem">${(s.modules || []).map(m => moduleLabels[m] || m).join(', ')}</td>
+              <td><span class="badge ${s.actif === false ? 'badge-danger' : 'badge-success'}">${s.actif === false ? 'Désactivé' : 'Actif'}</span></td>
+              <td><div class="d-flex gap-2">
+                <button class="btn btn-sm btn-outline-primary" onclick="openServiceModal('${s._id}')"><i class="fas fa-edit"></i></button>
+                ${s.prefixe !== 'KMK' && s.actif !== false ? `<button class="btn btn-sm btn-danger" onclick="disableService('${s._id}','${s.nom}')"><i class="fas fa-ban"></i></button>` : ''}
+              </div></td>
+            </tr>`).join('')}
+        </tbody>
+      </table></div>
+    </div>`;
+}
+
+window.openServiceModal = async (id = null) => {
+  const s = id ? (App.services.find(x => x._id === id) || {}) : {};
+  const actifsMods = s.modules || ['dashboard', 'recettes', 'depenses', 'clients', 'factures', 'rapports'];
+  const modCheckboxes = ALL_MODULES.map(m => `
+    <label style="display:inline-flex;align-items:center;gap:.35rem;margin:.2rem .6rem .2rem 0;font-size:.85rem">
+      <input type="checkbox" class="sv-module" value="${m}" ${actifsMods.includes(m) ? 'checked' : ''}
+        ${m === 'dashboard' ? 'checked disabled' : ''}> ${moduleLabels[m]}
+    </label>`).join('');
+
+  openModal(id ? 'Modifier le centre' : 'Nouveau centre', `
+    <div style="display:grid;grid-template-columns:2fr 1fr;gap:1rem">
+      <div class="form-group"><label class="form-label">Nom du centre *</label><input class="form-control" id="sv-nom" value="${s.nom || ''}"></div>
+      <div class="form-group"><label class="form-label">Préfixe * (numéros)</label><input class="form-control" id="sv-prefixe" maxlength="6" value="${s.prefixe || ''}" ${s.prefixe === 'KMK' ? 'readonly' : ''} placeholder="ex: FORM"></div>
+    </div>
+    <div class="form-group"><label class="form-label">Modules activés</label><div style="padding:.5rem;border:1px solid var(--border);border-radius:8px">${modCheckboxes}</div></div>
+    <hr>
+    <p style="font-size:.85rem;color:var(--text-muted)">Entête des documents PDF de ce centre (laisser vide pour utiliser les valeurs globales) :</p>
+    <div class="form-group"><label class="form-label">Nom sur les factures</label><input class="form-control" id="sv-entreprise" value="${s.nomEntreprise || ''}"></div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:1rem">
+      <div class="form-group"><label class="form-label">Téléphone</label><input class="form-control" id="sv-tel" value="${s.telephone || ''}"></div>
+      <div class="form-group"><label class="form-label">Email</label><input class="form-control" id="sv-email" value="${s.email || ''}"></div>
+    </div>
+    <div class="form-group"><label class="form-label">Adresse</label><input class="form-control" id="sv-adresse" value="${s.adresse || ''}"></div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:1rem">
+      <div class="form-group"><label class="form-label">Couleur principale</label><input type="color" class="form-control" id="sv-couleur" value="${s.couleurPrimaire || '#0d6efd'}" style="height:44px"></div>
+      <div class="form-group"><label class="form-label">Pied de page</label><input class="form-control" id="sv-pied" value="${s.piedPage || ''}"></div>
+    </div>
+  `, async () => {
+    const modules = [...document.querySelectorAll('.sv-module')].filter(c => c.checked).map(c => c.value);
+    if (!modules.includes('dashboard')) modules.push('dashboard');
+    const body = {
+      nom: document.getElementById('sv-nom').value.trim(),
+      prefixe: document.getElementById('sv-prefixe').value.trim().toUpperCase(),
+      modules,
+      nomEntreprise: document.getElementById('sv-entreprise').value.trim(),
+      telephone: document.getElementById('sv-tel').value.trim(),
+      email: document.getElementById('sv-email').value.trim(),
+      adresse: document.getElementById('sv-adresse').value.trim(),
+      couleurPrimaire: document.getElementById('sv-couleur').value,
+      piedPage: document.getElementById('sv-pied').value.trim(),
+    };
+    if (!body.nom || !body.prefixe) { toast('Nom et préfixe requis', 'error'); return false; }
+    if (id) await api.put(`/services/${id}`, body);
+    else await api.post('/services', body);
+    toast(id ? 'Centre modifié' : 'Centre créé', 'success');
+    const { data } = await api.get('/services');
+    App.services = data;
+    renderSidebar();
+    navigateTo('services');
+  });
+};
+
+window.disableService = async (id, nom) => {
+  if (!confirm(`Désactiver le centre "${nom}" ? Ses données restent conservées mais il ne sera plus sélectionnable.`)) return;
+  try {
+    await api.delete(`/services/${id}`);
+    toast('Centre désactivé');
+    const { data } = await api.get('/services');
+    App.services = data; renderSidebar();
+    navigateTo('services');
+  } catch (e) { toast(e.message, 'error'); }
+};
+
+// ============================================================
 // USERS (Admin only)
 // ============================================================
 async function renderUsers(container) {
   const { data } = await api.get('/users');
+  try { App.services = (await api.get('/services')).data; } catch { App.services = App.services || []; }
+  const svcOpt = (sel) => `<option value="">Tous les centres (admin)</option>` +
+    App.services.map(s => `<option value="${s._id}" ${sel === s._id ? 'selected' : ''}>${s.nom}</option>`).join('');
 
   container.innerHTML = `
-    <div class="page-header"><h1>Gestion des Utilisateurs</h1></div>
+    <div class="page-header">
+      <h1>Gestion des Utilisateurs</h1>
+      <button class="btn btn-primary" onclick="openUserModal()"><i class="fas fa-user-plus"></i> Nouvel utilisateur</button>
+    </div>
     <div class="card">
       <div class="table-responsive">
         <table>
-          <thead><tr><th>Nom</th><th>Email</th><th>Rôle</th><th>Statut</th><th>Inscrit le</th><th>Actions</th></tr></thead>
+          <thead><tr><th>Nom</th><th>Email</th><th>Rôle</th><th>Centre</th><th>Statut</th><th>Actions</th></tr></thead>
           <tbody>
             ${data.map(u => `
               <tr>
                 <td><div class="d-flex align-items-center gap-2"><div class="avatar" style="width:32px;height:32px;font-size:.75rem">${u.nom.charAt(0)}</div>${u.nom}</div></td>
                 <td>${u.email}</td>
                 <td>${statusBadge(u.role)}</td>
+                <td>
+                  <select class="form-select" style="width:190px;padding:.3rem .6rem;font-size:.8rem" onchange="changeUserService('${u._id}',this.value)">
+                    ${svcOpt(u.serviceId || (u.service && u.service._id) || '')}
+                  </select>
+                </td>
                 <td><span class="badge ${u.actif ? 'badge-success' : 'badge-danger'}">${u.actif ? 'Actif' : 'Désactivé'}</span></td>
-                <td>${formatDate(u.createdAt)}</td>
                 <td><div class="d-flex gap-2">
                   <button class="btn btn-sm btn-outline-primary" onclick="toggleUser('${u._id}')">${u.actif ? 'Désactiver' : 'Activer'}</button>
-                  <select class="form-select" style="width:130px;padding:.3rem .6rem;font-size:.8rem" onchange="changeRole('${u._id}',this.value)">
+                  <select class="form-select" style="width:120px;padding:.3rem .6rem;font-size:.8rem" onchange="changeRole('${u._id}',this.value)">
                     <option value="employe" ${u.role==='employe'?'selected':''}>Employé</option>
                     <option value="admin" ${u.role==='admin'?'selected':''}>Admin</option>
                   </select>
@@ -1370,8 +1620,46 @@ async function renderUsers(container) {
           </tbody>
         </table>
       </div>
-    </div>`;
+    </div>
+    <p style="font-size:.8rem;color:var(--text-muted);margin-top:.75rem">
+      <i class="fas fa-info-circle"></i> Un gérant rattaché à un centre ne voit que les données de ce centre.
+      Laisser « Tous les centres » pour un administrateur global.
+    </p>`;
 }
+
+window.openUserModal = () => {
+  const svcOpts = App.services.map(s => `<option value="${s._id}">${s.nom}</option>`).join('');
+  openModal('Nouvel utilisateur', `
+    <div class="form-group"><label class="form-label">Nom complet *</label><input class="form-control" id="u-nom"></div>
+    <div class="form-group"><label class="form-label">Email *</label><input class="form-control" id="u-email" type="email"></div>
+    <div class="form-group"><label class="form-label">Mot de passe provisoire *</label><input class="form-control" id="u-pwd" type="text" value="Kmk@2026"></div>
+    <div class="form-group"><label class="form-label">Téléphone</label><input class="form-control" id="u-tel"></div>
+    <div class="form-group"><label class="form-label">Rôle *</label>
+      <select class="form-select" id="u-role">
+        <option value="employe">Gérant / Employé (cloisonné à un centre)</option>
+        <option value="admin">Administrateur global</option>
+      </select>
+    </div>
+    <div class="form-group"><label class="form-label">Centre</label>
+      <select class="form-select" id="u-service"><option value="">— Aucun (admin global) —</option>${svcOpts}</select>
+    </div>
+  `, async () => {
+    const body = {
+      nom: document.getElementById('u-nom').value.trim(),
+      email: document.getElementById('u-email').value.trim(),
+      password: document.getElementById('u-pwd').value,
+      telephone: document.getElementById('u-tel').value.trim(),
+      role: document.getElementById('u-role').value,
+      serviceId: document.getElementById('u-service').value || null,
+    };
+    if (!body.nom || !body.email || !body.password || body.password.length < 6) {
+      toast('Nom, email et mot de passe (6+ caractères) requis', 'error'); return false;
+    }
+    await api.post('/auth/register', body);
+    toast('Utilisateur créé', 'success');
+    navigateTo('users');
+  });
+};
 
 window.toggleUser = async (id) => {
   try { await api.put(`/users/${id}/toggle`); toast('Statut modifié'); navigateTo('users'); }
@@ -1380,6 +1668,10 @@ window.toggleUser = async (id) => {
 window.changeRole = async (id, role) => {
   try { await api.put(`/users/${id}/role`, { role }); toast('Rôle modifié'); }
   catch (e) { toast(e.message, 'error'); }
+};
+window.changeUserService = async (id, serviceId) => {
+  try { await api.put(`/users/${id}/service`, { serviceId: serviceId || null }); toast('Centre du compte modifié'); }
+  catch (e) { toast(e.message, 'error'); navigateTo('users'); }
 };
 
 // ============================================================

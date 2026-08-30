@@ -86,6 +86,21 @@ function statusBadge(statut) {
   return `<span class="badge badge-${cls}">${label}</span>`;
 }
 
+// Module labels (centres)
+const moduleLabels = {
+  dashboard: 'Tableau de bord',
+  clients: 'Clients',
+  prestations: 'Prestations',
+  devis: 'Devis',
+  factures: 'Factures',
+  recettes: 'Recettes',
+  depenses: 'Dépenses',
+  rapports: 'Rapports',
+  employes: 'Employés',
+  stocks: 'Stocks',
+};
+const ALL_MODULES = Object.keys(moduleLabels);
+
 // Category labels
 const categorieLabels = {
   developpement_web:     'Développement Web',

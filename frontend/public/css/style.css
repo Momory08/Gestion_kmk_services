@@ -82,7 +82,7 @@ body {
 
 .sidebar {
   width: var(--sidebar-width);
-  min-height: 100vh;
+  height: 100vh;
   background: var(--sidebar-bg);
   position: fixed;
   left: 0; top: 0;
@@ -90,7 +90,7 @@ body {
   display: flex;
   flex-direction: column;
   transition: var(--transition);
-  overflow-y: auto;
+  overflow: hidden;
 }
 
 .sidebar-logo {
@@ -99,6 +99,7 @@ body {
   display: flex;
   align-items: center;
   gap: .75rem;
+  flex-shrink: 0;
 }
 
 .sidebar-logo img {
@@ -115,7 +116,7 @@ body {
   line-height: 1.2;
 }
 
-.sidebar-nav { padding: 1rem 0; flex: 1; }
+.sidebar-nav { padding: 1rem 0; flex: 1; overflow-y: auto; min-height: 0; }
 
 .nav-section-title {
   padding: .4rem 1.5rem;

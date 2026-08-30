@@ -1,9 +1,9 @@
 const express = require('express');
 const router = express.Router();
 const ctrl = require('../controllers/devisController');
-const { protect } = require('../middleware/auth');
+const { protect, resolveService, requireModule } = require('../middleware/auth');
 
-router.use(protect);
+router.use(protect, resolveService, requireModule('devis'));
 router.route('/').get(ctrl.getDevis).post(ctrl.createDevis);
 router.route('/:id').get(ctrl.getDevisById).delete(ctrl.deleteDevis);
 router.put('/:id/statut', ctrl.updateStatut);
