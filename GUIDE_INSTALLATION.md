@@ -87,27 +87,35 @@ npx serve frontend/public -l 3001
 
 ---
 
-## 4. Déploiement sur Render
+## 4. Déploiement en ligne sur Render (gratuit)
 
-### Backend (Web Service)
-1. Pousser le code sur GitHub
-2. Créer un "Web Service" sur [render.com](https://render.com)
-3. Paramètres :
-   - **Root Directory** : `backend`
-   - **Build Command** : `npm install`
-   - **Start Command** : `node server.js`
-4. Ajouter les variables d'environnement :
-   - `MONGODB_URI` = votre URI Atlas
-   - `JWT_SECRET` = clé secrète
-   - `NODE_ENV` = production
-   - `CLIENT_URL` = URL de votre frontend
+Un **seul service** Node héberge à la fois l'API et le frontend. La base reste sur Turso.
 
-### Frontend (Static Site)
-1. Créer un "Static Site" sur Render
-2. Paramètres :
-   - **Root Directory** : `frontend/public`
-   - **Publish Directory** : `frontend/public`
-3. Mettre à jour `API_BASE` dans `frontend/public/js/api.js` avec l'URL Render du backend
+### Option A — Blueprint (le plus simple)
+1. Pousser le code sur GitHub (fait).
+2. Sur [render.com](https://render.com) : **New → Blueprint**, choisir le dépôt.
+   Render lit `render.yaml` et crée le service.
+3. Render demande 3 valeurs (les mêmes que `backend/.env`) :
+   - `TURSO_DATABASE_URL`
+   - `TURSO_AUTH_TOKEN`
+   - `CLIENT_URL` → mettre l'URL du service après le 1er déploiement
+     (ex. `https://kmk-gestion.onrender.com`), puis **Manual Deploy → Deploy latest**.
+4. `JWT_SECRET` est généré automatiquement. `NODE_ENV=production` est déjà défini.
+
+### Option B — Web Service manuel
+- **Root Directory** : `backend`
+- **Build Command** : `npm install && npm run db:migrate && npm run seed`
+- **Start Command** : `node server.js`
+- **Health Check Path** : `/api/health`
+- Variables : `NODE_ENV=production`, `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN`,
+  `JWT_SECRET` (chaîne longue aléatoire), `CLIENT_URL` (l'URL du service).
+
+### Après le déploiement
+- Ouvrir `https://<votre-service>.onrender.com` → écran de connexion.
+- Se connecter en `admin@kmk.com` / `Admin@2024`, **changer le mot de passe**.
+- Créer les comptes des gérants (Administration → Utilisateurs → Nouvel utilisateur).
+- Note : sur le plan gratuit, le service se met en veille après ~15 min sans trafic
+  (premier chargement ~30 s ensuite). Turso en région Frankfurt = bien plus rapide.
 
 ---
 

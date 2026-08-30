@@ -1,0 +1,24 @@
+# Déploiement Render — un seul service Node qui sert l'API + le frontend.
+# Sur render.com : New > Blueprint > choisir ce dépôt.
+# Render demandera les 3 valeurs marquées "sync: false" (voir backend/.env).
+services:
+  - type: web
+    name: kmk-gestion
+    runtime: node
+    plan: free
+    rootDir: backend
+    buildCommand: npm install && npm run db:migrate && npm run seed
+    startCommand: node server.js
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: TURSO_DATABASE_URL
+        sync: false          # libsql://<base>-<compte>.turso.io
+      - key: TURSO_AUTH_TOKEN
+        sync: false          # jeton Turso (eyJ...)
+      - key: JWT_SECRET
+        generateValue: true  # généré par Render
+      - key: CLIENT_URL
+        sync: false          # https://<nom>.onrender.com (à remplir après le 1er déploiement)
