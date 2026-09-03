@@ -94,7 +94,10 @@ exports.exportPDF = async (req, res) => {
     const [recettesRows, depensesRows] = await Promise.all([
       db.query.recettes.findMany({
         where: and(gte(recettes.date, debut), lte(recettes.date, fin), scoped(recettes.serviceId, sid)),
-        with: { client: { columns: { _id: true, nom: true } } },
+        with: {
+          client: { columns: { _id: true, nom: true } },
+          apprenant: { columns: { _id: true, nom: true } },
+        },
       }),
       db.query.depenses.findMany({ where: and(gte(depenses.date, debut), lte(depenses.date, fin), scoped(depenses.serviceId, sid)) }),
     ]);
@@ -116,7 +119,7 @@ exports.exportPDF = async (req, res) => {
 
     doc.font('Helvetica-Bold').fontSize(12).fillColor('#28a745').text(`RECETTES : ${totalR.toLocaleString('fr-FR')} ${devise}`);
     recettesRows.forEach(r => doc.font('Helvetica').fontSize(9).fillColor('#000')
-      .text(`  - ${r.description} | ${r.client?.nom || ''} | ${r.montant.toLocaleString('fr-FR')} ${devise} | ${new Date(r.date).toLocaleDateString('fr-FR')}`));
+      .text(`  - ${r.description} | ${r.client?.nom || r.apprenant?.nom || ''} | ${r.montant.toLocaleString('fr-FR')} ${devise} | ${new Date(r.date).toLocaleDateString('fr-FR')}`));
 
     doc.moveDown().font('Helvetica-Bold').fontSize(12).fillColor('#dc3545').text(`DÉPENSES : ${totalD.toLocaleString('fr-FR')} ${devise}`);
     depensesRows.forEach(d => doc.font('Helvetica').fontSize(9).fillColor('#000')
@@ -141,7 +144,10 @@ exports.exportExcel = async (req, res) => {
     const [recettesRows, depensesRows] = await Promise.all([
       db.query.recettes.findMany({
         where: and(gte(recettes.date, debut), lte(recettes.date, fin), scoped(recettes.serviceId, sid)),
-        with: { client: { columns: { _id: true, nom: true } } },
+        with: {
+          client: { columns: { _id: true, nom: true } },
+          apprenant: { columns: { _id: true, nom: true } },
+        },
       }),
       db.query.depenses.findMany({ where: and(gte(depenses.date, debut), lte(depenses.date, fin), scoped(depenses.serviceId, sid)) }),
     ]);
@@ -151,7 +157,7 @@ exports.exportExcel = async (req, res) => {
     const recettesData = recettesRows.map(r => ({
       Date: new Date(r.date).toLocaleDateString('fr-FR'),
       Description: r.description,
-      Client: r.client?.nom || '',
+      'Client / Apprenant': r.client?.nom || r.apprenant?.nom || '',
       Montant: r.montant,
       'Mode Paiement': r.modePaiement,
       Devise: devise,

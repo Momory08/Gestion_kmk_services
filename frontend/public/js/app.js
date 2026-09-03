@@ -17,6 +17,21 @@ function hasModule(mod) {
   return (App.user.service.modules || []).includes(mod);
 }
 
+// Centre "actif" du point de vue de l'écran courant :
+//  - gérant : son centre
+//  - admin ayant sélectionné un centre : ce centre
+//  - admin en vue consolidée : null
+function centreCourant() {
+  if (App.user && App.user.service) return App.user.service;
+  if (App.currentService) return (App.services || []).find(s => s._id === App.currentService) || null;
+  return null;
+}
+// Le centre courant a-t-il ce module ? (vue consolidée admin : oui par défaut)
+function moduleCentreCourant(mod) {
+  const c = centreCourant();
+  return c ? (c.modules || []).includes(mod) : true;
+}
+
 // Pages soumises au contrôle de module + la clé de module qui les débloque
 const PAGE_MODULE = {
   clients: 'clients', prestations: 'prestations', devis: 'devis', factures: 'factures',
@@ -224,8 +239,16 @@ function renderSidebar() {
     const el = document.querySelector(`.nav-item[data-page="${page}"]`);
     if (el) el.style.display = pageAutorisee(page) ? '' : 'none';
   });
-  const formTitle = document.getElementById('nav-formation-title');
-  if (formTitle) formTitle.style.display = hasModule('apprenants') ? '' : 'none';
+
+  // Masquer tout titre de section dont plus aucun lien n'est visible
+  document.querySelectorAll('.sidebar-nav .nav-section-title').forEach(title => {
+    let el = title.nextElementSibling, visible = false;
+    while (el && !el.classList.contains('nav-section-title')) {
+      if (el.classList.contains('nav-item') && el.style.display !== 'none') visible = true;
+      el = el.nextElementSibling;
+    }
+    title.style.display = visible ? '' : 'none';
+  });
 
   // Sélecteur de centre (admin uniquement)
   const sw = document.getElementById('service-switcher');
@@ -369,9 +392,9 @@ async function renderDashboard(container) {
       </div>` : ''}
 
       <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:1rem;margin-bottom:1.5rem">
-        ${statCard('fa-users','Clients',data.totalClients,'','#4f46e5','rgba(79,70,229,.12)')}
-        ${statCard('fa-file-invoice','Factures payées',data.totalFactures,'','#0d6efd','rgba(13,110,253,.12)')}
-        ${statCard('fa-exclamation-circle','Impayées',data.facturesImpayees,'','#dc3545','rgba(220,53,69,.12)')}
+        ${moduleCentreCourant('clients') ? statCard('fa-users','Clients',data.totalClients,'','#4f46e5','rgba(79,70,229,.12)') : ''}
+        ${moduleCentreCourant('factures') ? statCard('fa-file-invoice','Factures payées',data.totalFactures,'','#0d6efd','rgba(13,110,253,.12)') : ''}
+        ${moduleCentreCourant('factures') ? statCard('fa-exclamation-circle','Impayées',data.facturesImpayees,'','#dc3545','rgba(220,53,69,.12)') : ''}
         ${statCard('fa-arrow-up','Recettes du jour',formatMoney(data.recettesJour,d),'','#28a745','rgba(40,167,69,.12)')}
         ${statCard('fa-arrow-down','Dépenses du jour',formatMoney(data.depensesJour,d),'','#dc3545','rgba(220,53,69,.12)')}
         ${statCard('fa-chart-line','Bénéfice du jour',formatMoney(data.beneficeJour,d),data.beneficeJour >= 0 ? '↑' : '↓', data.beneficeJour >= 0 ? '#28a745' : '#dc3545', data.beneficeJour >= 0 ? 'rgba(40,167,69,.12)' : 'rgba(220,53,69,.12)')}
@@ -1113,6 +1136,8 @@ window.deleteDepense = async (id) => {
 // ============================================================
 async function renderRecettes(container) {
   let page = 1;
+  const useApprenant = moduleCentreCourant('apprenants') && !moduleCentreCourant('clients');
+  const colTiers = useApprenant ? 'Apprenant' : 'Client';
 
   async function load() {
     const { data, total, pages } = await api.get(`/recettes?page=${page}&limit=20`);
@@ -1125,13 +1150,13 @@ async function renderRecettes(container) {
       <div class="card">
         <div class="table-responsive">
           <table>
-            <thead><tr><th>Date</th><th>Description</th><th>Client</th><th>Montant</th><th>Mode</th><th>Actions</th></tr></thead>
+            <thead><tr><th>Date</th><th>Description</th><th>${colTiers}</th><th>Montant</th><th>Mode</th><th>Actions</th></tr></thead>
             <tbody>
               ${data.map(r => `
                 <tr>
                   <td>${formatDate(r.date)}</td>
                   <td>${r.description}</td>
-                  <td>${r.client?.nom || '-'}</td>
+                  <td>${r.apprenant?.nom || r.client?.nom || '-'}</td>
                   <td class="fw-bold text-success">${formatMoney(r.montant, App.params.devise)}</td>
                   <td>${r.modePaiement}</td>
                   <td><button class="btn btn-sm btn-danger" onclick="deleteRecette('${r._id}')"><i class="fas fa-trash"></i></button></td>
@@ -1147,13 +1172,22 @@ async function renderRecettes(container) {
 }
 
 window.openRecetteModal = async () => {
-  const { data: clients } = await api.get('/clients');
-  const clientOpts = clients.map(c => `<option value="${c._id}">${c.nom}</option>`).join('');
+  const useApprenant = moduleCentreCourant('apprenants') && !moduleCentreCourant('clients');
+  let tiersHTML = '';
+  if (useApprenant) {
+    const { data: apprenants } = await api.get('/formation/apprenants?limit=500');
+    const opts = apprenants.map(a => `<option value="${a._id}">${a.nom}${a.matiere ? ' — ' + a.matiere.nom : ''}</option>`).join('');
+    tiersHTML = `<div class="form-group"><label class="form-label">Apprenant</label><select class="form-select" id="r-apprenant"><option value="">-- Optionnel --</option>${opts}</select></div>`;
+  } else {
+    const { data: clients } = await api.get('/clients');
+    const opts = clients.map(c => `<option value="${c._id}">${c.nom}</option>`).join('');
+    tiersHTML = `<div class="form-group"><label class="form-label">Client</label><select class="form-select" id="r-client"><option value="">-- Optionnel --</option>${opts}</select></div>`;
+  }
 
   openModal('Enregistrer une Recette', `
     ${serviceFieldHTML('r-service')}
     <div class="form-group"><label class="form-label">Description *</label><input class="form-control" id="r-desc"></div>
-    <div class="form-group"><label class="form-label">Client</label><select class="form-select" id="r-client"><option value="">-- Optionnel --</option>${clientOpts}</select></div>
+    ${tiersHTML}
     <div class="form-group"><label class="form-label">Montant *</label><input class="form-control" id="r-montant" type="number"></div>
     <div class="form-group"><label class="form-label">Date *</label><input class="form-control" id="r-date" type="date" value="${new Date().toISOString().slice(0,10)}"></div>
     <div class="form-group"><label class="form-label">Mode de paiement</label>
@@ -1164,7 +1198,14 @@ window.openRecetteModal = async () => {
       </select>
     </div>
   `, async () => {
-    const body = { description: document.getElementById('r-desc').value, client: document.getElementById('r-client').value || null, montant: +document.getElementById('r-montant').value, date: document.getElementById('r-date').value, modePaiement: document.getElementById('r-mode').value };
+    const body = {
+      description: document.getElementById('r-desc').value,
+      client: document.getElementById('r-client')?.value || null,
+      apprenant: document.getElementById('r-apprenant')?.value || null,
+      montant: +document.getElementById('r-montant').value,
+      date: document.getElementById('r-date').value,
+      modePaiement: document.getElementById('r-mode').value,
+    };
     if (!body.description || !body.montant) { toast('Champs requis manquants', 'error'); return false; }
     if (!fillService(body, 'r-service')) return false;
     await api.post('/recettes', body);

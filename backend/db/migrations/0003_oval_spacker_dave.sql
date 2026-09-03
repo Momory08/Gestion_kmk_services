@@ -1,0 +1,1 @@
+ALTER TABLE `recettes` ADD `apprenant_id` text REFERENCES apprenants(id);

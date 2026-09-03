@@ -18,6 +18,7 @@ exports.getRecettes = async (req, res) => {
       where,
       with: {
         client: { columns: { _id: true, nom: true } },
+        apprenant: { columns: { _id: true, nom: true } },
         facture: { columns: { _id: true, numero: true } },
       },
       orderBy: [desc(recettes.date)],
@@ -34,10 +35,11 @@ exports.getRecettes = async (req, res) => {
 exports.createRecette = async (req, res) => {
   try {
     if (!requireServiceChosen(req, res)) return;
-    const { client, facture, description, montant, date, modePaiement } = req.body;
+    const { client, apprenant, facture, description, montant, date, modePaiement } = req.body;
     const [recette] = await db.insert(recettes).values({
       serviceId: req.serviceId,
       clientId: client || null,
+      apprenantId: apprenant || null,
       factureId: facture || null,
       description,
       montant,

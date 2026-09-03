@@ -13,7 +13,8 @@ const { services, users, prestations, parametres, matieres } = schema;
 
 const MODULES_COMPLET = ['dashboard', 'clients', 'prestations', 'devis', 'factures', 'recettes', 'depenses', 'rapports', 'employes', 'stocks'];
 const MODULES_CENTRE = ['dashboard', 'clients', 'factures', 'recettes', 'depenses', 'rapports'];
-const MODULES_FORMATION = [...MODULES_CENTRE, 'apprenants'];
+// Le Centre de Formation ne gère QUE des apprenants : pas de clients ni de factures.
+const MODULES_FORMATION = ['dashboard', 'recettes', 'depenses', 'rapports', 'apprenants'];
 
 const matieresInitiales = [
   { nom: 'Word', couleur: '#2b579a' },
@@ -71,12 +72,18 @@ async function seed() {
   const kmk = await db.query.services.findFirst({ where: eq(services.prefixe, 'KMK') });
   const form = await db.query.services.findFirst({ where: eq(services.prefixe, 'FORM') });
 
-  // 1b. S'assurer que le Centre de Formation a le module "apprenants"
-  if (form && Array.isArray(form.modules) && !form.modules.includes('apprenants')) {
-    await db.update(services)
-      .set({ modules: [...form.modules, 'apprenants'] })
-      .where(eq(services._id, form._id));
-    console.log('✅ Module "apprenants" activé pour le Centre de Formation');
+  // 1b. Centre de Formation : gère uniquement des apprenants.
+  //     -> retirer clients & factures, garantir apprenants (on préserve le reste).
+  if (form && Array.isArray(form.modules)) {
+    const cible = [...new Set([
+      ...form.modules.filter(m => m !== 'clients' && m !== 'factures'),
+      'apprenants',
+    ])];
+    if (JSON.stringify(cible) !== JSON.stringify(form.modules)) {
+      await db.update(services).set({ modules: cible }).where(eq(services._id, form._id));
+      form.modules = cible;
+      console.log('✅ Modules du Centre de Formation ajustés (apprenants uniquement, sans clients/factures)');
+    }
   }
 
   // 1c. Matières de départ pour le Centre de Formation

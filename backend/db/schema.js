@@ -115,6 +115,7 @@ const recettes = sqliteTable('recettes', {
   _id: pk(),
   serviceId: serviceRef(),
   clientId: text('client_id').references(() => clients._id),
+  apprenantId: text('apprenant_id').references(() => apprenants._id),
   factureId: text('facture_id').references(() => factures._id),
   description: text('description').notNull(),
   montant: real('montant').notNull(),
@@ -370,6 +371,7 @@ const depensesRelations = relations(depenses, ({ one }) => ({
 const recettesRelations = relations(recettes, ({ one }) => ({
   service: one(services, { fields: [recettes.serviceId], references: [services._id] }),
   client: one(clients, { fields: [recettes.clientId], references: [clients._id] }),
+  apprenant: one(apprenants, { fields: [recettes.apprenantId], references: [apprenants._id] }),
   facture: one(factures, { fields: [recettes.factureId], references: [factures._id] }),
   creePar: one(users, { fields: [recettes.creeParId], references: [users._id] }),
 }));
@@ -434,6 +436,7 @@ const apprenantsRelations = relations(apprenants, ({ one, many }) => ({
   matiere: one(matieres, { fields: [apprenants.matiereId], references: [matieres._id] }),
   creneaux: many(creneaux),
   seances: many(seances),
+  recettes: many(recettes),
 }));
 
 const creneauxRelations = relations(creneaux, ({ one }) => ({
